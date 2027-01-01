@@ -62,6 +62,7 @@ These are security and correctness invariants. Changing one needs a deliberate d
 
 ## Conventions
 
+- Vercel compatibility is a requirement: use Vercel's command names, flags, `vercel.json` keys and variable names wherever Virga has the feature, and update `apps/web/src/pages/docs/migrate-from-vercel.md` in the same change. Never silently ignore a Vercel setting; warn.
 - Decisions are recorded in `docs/architecture/decisions`. Read the relevant ones before changing routing, storage, hostnames or licensing; a change that contradicts one needs a new record.
 - The API contract is `apps/api/src/openapi.ts`. Add, change or remove a route and its description together; a test fails otherwise.
 - Platform limits the code relies on are listed in `docs/architecture/cloudflare-limits.md`. Add to it when you learn one.

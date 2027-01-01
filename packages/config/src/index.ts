@@ -128,3 +128,52 @@ export function parseProjectConfig(text: string): { config: ProjectConfig } | { 
   }
   return { config };
 }
+
+/**
+ * Settings from a Vercel project's `vercel.json` that Virga understands, so a
+ * project can be deployed to Virga without rewriting its configuration.
+ */
+export interface VercelConfig {
+  outputDirectory?: string;
+  /** Keys that are present but that Virga does not apply yet. */
+  unsupported: string[];
+}
+
+/** `vercel.json` keys that change how a site is built or served, and are not applied yet. */
+const VERCEL_KEYS_NOT_APPLIED = [
+  "redirects",
+  "rewrites",
+  "headers",
+  "routes",
+  "cleanUrls",
+  "trailingSlash",
+  "functions",
+  "crons",
+  "regions",
+  "images",
+  "buildCommand",
+  "installCommand",
+  "devCommand",
+  "framework",
+  "ignoreCommand",
+  "git",
+  "github",
+];
+
+export function parseVercelConfig(text: string): { config: VercelConfig } | { error: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    return { error: `vercel.json is not valid JSON: ${(e as Error).message}` };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { error: "vercel.json must contain a JSON object." };
+  }
+  const record = raw as Record<string, unknown>;
+  const config: VercelConfig = { unsupported: VERCEL_KEYS_NOT_APPLIED.filter((key) => record[key] !== undefined) };
+  if (typeof record.outputDirectory === "string" && record.outputDirectory.length > 0) {
+    config.outputDirectory = record.outputDirectory;
+  }
+  return { config };
+}

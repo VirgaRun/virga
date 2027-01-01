@@ -13,6 +13,7 @@ export const DOCS_NAV = [
   { href: "/docs/self-hosting/", label: "Self-hosting" },
   { href: "/docs/agent-setup/", label: "Set up with an AI agent" },
   { href: "/docs/cli/", label: "CLI" },
+  { href: "/docs/migrate-from-vercel/", label: "Migrate from Vercel" },
   { href: "/docs/api/", label: "HTTP API" },
   { href: "/docs/architecture/", label: "Architecture" },
   { href: "/docs/roadmap/", label: "Roadmap" },

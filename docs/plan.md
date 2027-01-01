@@ -37,6 +37,18 @@
 - Some Vercel features have no clean Cloudflare equivalent (long-running Node functions with full Node APIs, Fluid compute, some Next.js internals); these get documented gaps rather than fake parity.
 - Cheaper pricing works because Workers bill on CPU time and egress is free; the cloud plan passes that through with a thin margin.
 
+## Vercel compatibility
+
+A project on Vercel should move to Virga without being rewritten. This is a requirement on every phase, not a phase of its own. The public state of it is the "Migrate from Vercel" docs page, which changes in the same pull request as the feature.
+
+- CLI: the same command names and flags as `vercel` wherever Virga has the feature (`virga`, `--prod`, `ls`, `promote`, `rollback`, `env`, `domains`, `logs`, `dev`, `build`, `pull`, `link`). Done for deploy, list, promote, rollback.
+- Configuration: `vercel.json` is read as it is. `outputDirectory` is applied today; `redirects`, `rewrites`, `headers`, `cleanUrls` and `trailingSlash` come next, in the router, with Vercel's matching rules and tests taken from its documented examples. A setting that is not applied is always reported, never ignored.
+- Build Output API: `.vercel/output` is the build contract. Static files are read today; functions and `config.json` routes arrive with server-side code. Framework builds produce this format, so anything that builds for Vercel deploys to Virga.
+- Environment: the `VERCEL_*` system variables are set under the same names next to `VIRGA_*` ones, and `.env` handling matches.
+- Runtime: the Node.js function signature and Edge/Middleware APIs are supported on Workers; the differences that cannot be hidden are documented.
+- Storage: adapters so code written for Vercel Blob, KV and Edge Config runs against R2 and KV.
+- Import: a command that reads a Vercel project through Vercel's API and recreates its settings, environment variables and domains on Virga (phase 4).
+
 ## Cross-cutting work
 
 Work that is not a feature of one phase but has to be in place by the end, with the phase each lands in.
