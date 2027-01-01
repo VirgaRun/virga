@@ -1,0 +1,119 @@
+---
+import { DEPLOY_BUTTON_URL } from "../consts";
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Virga · open-source deployments on your own Cloudflare account">
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Open source · AGPL-3.0 · early preview</p>
+        <h1>Deploy like Vercel. Run it on your own Cloudflare.</h1>
+        <p class="lede">
+          Virga is a deployment platform you host yourself: one Worker, in your account, at Cloudflare's prices.
+          Preview URLs for every deploy, a production URL per project, a dashboard and a CLI.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="/docs/self-hosting/">Host it yourself</a>
+          <a class="button" href="/docs/">Read the docs</a>
+          {
+            DEPLOY_BUTTON_URL && (
+              <a href={DEPLOY_BUTTON_URL}>
+                <img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="40" />
+              </a>
+            )
+          }
+        </div>
+      </div>
+      <div class="terminal" aria-label="Example: deploying a site with the Virga CLI">
+        <div class="bar">~/my-site</div>
+        <pre><span class="dim">$</span> virga deploy ./dist --prod
+Deploying 42 files (1.8 MB) from ~/my-site/dist to project "my-site"
+Uploading 3 new files
+<span class="ok">Ready:</span> https://my-site--k3v9x0q2ab.example.com
+<span class="ok">Production:</span> https://my-site.example.com</pre>
+      </div>
+    </section>
+
+    <section class="block">
+      <h2>What works today</h2>
+      <p class="sub">
+        Virga is at the start of its roadmap. This is the part that exists and is tested; everything else is listed
+        as planned, not promised.
+      </p>
+      <div class="grid">
+        <div class="card">
+          <span class="tag">Deploy</span>
+          <h3>Static sites from the CLI</h3>
+          <p>
+            <code>virga deploy</code> uploads a build folder. Only files that changed are sent, so repeat deploys take
+            seconds.
+          </p>
+        </div>
+        <div class="card">
+          <span class="tag">URLs</span>
+          <h3>A preview for every deploy</h3>
+          <p>
+            Each deployment keeps its own permanent URL. <code>--prod</code> points the project's production URL at
+            the new one.
+          </p>
+        </div>
+        <div class="card">
+          <span class="tag">Control</span>
+          <h3>Dashboard and access tokens</h3>
+          <p>See projects and deployments, sign in with GitHub, and create tokens for your laptop or CI.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <h2>Built from Cloudflare parts you already know</h2>
+      <p class="sub">
+        No servers and no containers to look after. A self-hosted install is a single Worker plus three storage
+        bindings, all inside your own account.
+      </p>
+      <div class="grid">
+        <div class="card">
+          <h3>Workers</h3>
+          <p>One Worker serves the dashboard, the API and every hosted site, routed by hostname.</p>
+        </div>
+        <div class="card">
+          <h3>R2 and KV</h3>
+          <p>Files live in R2, stored once per content hash. KV maps each hostname to its deployment at the edge.</p>
+        </div>
+        <div class="card">
+          <h3>D1</h3>
+          <p>Projects, deployments, teams and tokens are rows in a D1 database you can query yourself.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <h2>Where it is going</h2>
+      <p class="sub">
+        The aim is the everyday Vercel workflow, open source, on Cloudflare. In order:
+      </p>
+      <div class="grid two">
+        <div class="card">
+          <span class="tag">Next</span>
+          <ul>
+            <li>Git integration: a preview per pull request, production on merge</li>
+            <li>Builds on GitHub Actions or Cloudflare Containers</li>
+            <li>Environment variables, logs and instant rollback</li>
+            <li>Next.js first, then Astro, SvelteKit, React Router and Nuxt</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag">Later</span>
+          <ul>
+            <li>Custom domains with automatic certificates</li>
+            <li>Image optimisation, cron jobs and cache control</li>
+            <li>Teams, analytics and storage add-ons</li>
+            <li>A hosted Virga Cloud for people who would rather not self-host</li>
+          </ul>
+        </div>
+      </div>
+      <p class="sub" style="margin-top: 20px"><a href="/docs/roadmap/">See the full roadmap</a></p>
+    </section>
+  </main>
+</Base>

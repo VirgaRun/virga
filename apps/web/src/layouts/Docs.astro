@@ -1,0 +1,31 @@
+---
+import { DOCS_NAV } from "../consts";
+import Base from "./Base.astro";
+
+interface Props {
+  frontmatter: { title: string; description?: string };
+}
+
+const { frontmatter } = Astro.props;
+const current = Astro.url.pathname;
+---
+
+<Base title={`${frontmatter.title} · Virga docs`} description={frontmatter.description}>
+  <div class="docs">
+    <aside>
+      <nav aria-label="Docs">
+        {
+          DOCS_NAV.map((item) => (
+            <a href={item.href} aria-current={current === item.href ? "page" : undefined}>
+              {item.label}
+            </a>
+          ))
+        }
+      </nav>
+    </aside>
+    <main class="prose">
+      <h1>{frontmatter.title}</h1>
+      <slot />
+    </main>
+  </div>
+</Base>

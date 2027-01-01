@@ -1,0 +1,34 @@
+{
+  "name": "virga",
+  "version": "0.0.0",
+  "description": "Command line for Virga, the open-source deployment platform on Cloudflare.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "virga": "./dist/virga.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --banner:js='#!/usr/bin/env node' --outfile=dist/virga.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@virga/config": "workspace:*",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VirgaRun/virga.git",
+    "directory": "packages/cli"
+  },
+  "bugs": "https://github.com/VirgaRun/virga/issues"
+}

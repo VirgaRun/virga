@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+DEPLOY_DOMAIN=localhost
+# Any string of 16+ characters. Use it with `virga login --token`.
+VIRGA_BOOTSTRAP_TOKEN=change-me-to-a-long-random-string
+# Optional: GitHub sign-in for the dashboard.
+# GITHUB_CLIENT_ID=
+# GITHUB_CLIENT_SECRET=

@@ -1,0 +1,45 @@
+---
+import "../styles/global.css";
+import { REPO_URL } from "../consts";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description = "Virga is an open-source deployment platform that runs on your own Cloudflare account." } =
+  Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="site-header">
+        <a class="wordmark" href="/"><img src="/favicon.svg" alt="" />virga</a>
+        <nav aria-label="Main">
+          <a href="/docs/">Docs</a>
+          <a href="/docs/self-hosting/">Self-host</a>
+          <a href="/docs/roadmap/">Roadmap</a>
+          {REPO_URL && <a href={REPO_URL}>GitHub</a>}
+        </nav>
+      </header>
+      <slot />
+      <footer class="site-footer">
+        <span>Virga is free software under the AGPL-3.0 licence.</span>
+        <a href="/docs/">Docs</a>
+        <a href="/docs/roadmap/">Roadmap</a>
+        {REPO_URL && <a href={REPO_URL}>Source</a>}
+      </footer>
+    </div>
+  </body>
+</html>

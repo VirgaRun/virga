@@ -1,0 +1,130 @@
+/**
+ * Shared rules for project names, deployment manifests and the `virga.json`
+ * project file. Used by the CLI (before upload) and the API (on receipt), so
+ * both sides agree on what is valid.
+ */
+
+export const MAX_PROJECT_NAME_LENGTH = 40;
+export const MAX_FILES_PER_DEPLOYMENT = 20_000;
+export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
+export const MAX_PATH_LENGTH = 512;
+
+/** Names that would shadow platform hostnames under the deploy domain. */
+export const RESERVED_PROJECT_NAMES = new Set(["www", "api", "app", "admin", "dashboard", "virga"]);
+
+const PROJECT_NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/** A project name is also its DNS label, so it follows hostname rules. */
+export function validateProjectName(name: string): string | null {
+  if (name.length === 0) return "Project name is empty.";
+  if (name.length > MAX_PROJECT_NAME_LENGTH) {
+    return `Project name is longer than ${MAX_PROJECT_NAME_LENGTH} characters.`;
+  }
+  if (!PROJECT_NAME_RE.test(name)) {
+    return "Project name may only contain lowercase letters, digits and hyphens, and must start and end with a letter or digit.";
+  }
+  if (name.includes("--")) return "Project name may not contain consecutive hyphens.";
+  if (RESERVED_PROJECT_NAMES.has(name)) return `"${name}" is a reserved name.`;
+  return null;
+}
+
+/** Turn a folder or package name into a valid project name where possible. */
+export function slugifyProjectName(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/^@[^/]+\//, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_PROJECT_NAME_LENGTH)
+    .replace(/-+$/g, "");
+}
+
+export type DeploymentTarget = "preview" | "production";
+
+export interface ManifestFile {
+  /** Absolute URL path of the file, always starting with "/". */
+  path: string;
+  /** Lowercase hex SHA-256 of the file contents. */
+  sha256: string;
+  size: number;
+}
+
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+export function isSha256(value: unknown): value is string {
+  return typeof value === "string" && SHA256_RE.test(value);
+}
+
+export function validateManifestPath(path: string): string | null {
+  if (!path.startsWith("/")) return "must start with /";
+  if (path.length > MAX_PATH_LENGTH) return `is longer than ${MAX_PATH_LENGTH} characters`;
+  if (path.endsWith("/")) return "must name a file, not a directory";
+  if (path.includes("\\") || path.includes("\0")) return "contains a forbidden character";
+  for (const segment of path.slice(1).split("/")) {
+    if (segment === "" || segment === "." || segment === "..") return "contains an empty or relative segment";
+  }
+  return null;
+}
+
+/** Validate an untrusted manifest. Returns the clean list or an error message. */
+export function parseManifest(input: unknown): { files: ManifestFile[] } | { error: string } {
+  if (!Array.isArray(input)) return { error: "files must be an array." };
+  if (input.length === 0) return { error: "A deployment needs at least one file." };
+  if (input.length > MAX_FILES_PER_DEPLOYMENT) {
+    return { error: `A deployment may hold at most ${MAX_FILES_PER_DEPLOYMENT} files.` };
+  }
+  const seen = new Set<string>();
+  const files: ManifestFile[] = [];
+  for (const item of input) {
+    if (typeof item !== "object" || item === null) return { error: "Each file must be an object." };
+    const { path, sha256, size } = item as Record<string, unknown>;
+    if (typeof path !== "string") return { error: "Each file needs a path." };
+    const pathError = validateManifestPath(path);
+    if (pathError) return { error: `Path ${JSON.stringify(path)} ${pathError}.` };
+    if (seen.has(path)) return { error: `Path ${JSON.stringify(path)} is listed twice.` };
+    if (!isSha256(sha256)) return { error: `File ${path} needs a lowercase hex sha256.` };
+    if (typeof size !== "number" || !Number.isInteger(size) || size < 0) {
+      return { error: `File ${path} needs a whole, non-negative size.` };
+    }
+    if (size > MAX_FILE_SIZE_BYTES) {
+      return { error: `File ${path} is larger than ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB.` };
+    }
+    seen.add(path);
+    files.push({ path, sha256, size });
+  }
+  return { files };
+}
+
+/** The `virga.json` file at the root of a project. */
+export interface ProjectConfig {
+  name?: string;
+  /** Directory to upload, relative to the project root. Defaults to ".". */
+  outputDirectory?: string;
+}
+
+export function parseProjectConfig(text: string): { config: ProjectConfig } | { error: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    return { error: `virga.json is not valid JSON: ${(e as Error).message}` };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { error: "virga.json must contain a JSON object." };
+  }
+  const { name, outputDirectory } = raw as Record<string, unknown>;
+  const config: ProjectConfig = {};
+  if (name !== undefined) {
+    if (typeof name !== "string") return { error: "virga.json: name must be a string." };
+    const nameError = validateProjectName(name);
+    if (nameError) return { error: `virga.json: ${nameError}` };
+    config.name = name;
+  }
+  if (outputDirectory !== undefined) {
+    if (typeof outputDirectory !== "string" || outputDirectory.length === 0) {
+      return { error: "virga.json: outputDirectory must be a non-empty string." };
+    }
+    config.outputDirectory = outputDirectory;
+  }
+  return { config };
+}

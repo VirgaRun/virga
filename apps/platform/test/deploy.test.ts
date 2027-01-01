@@ -1,0 +1,237 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getPlatformProxy } from "wrangler";
+import worker, { type Env, isDeploymentHost } from "../src/index";
+
+// Runs the whole Worker (API + router) against real local D1, KV and R2.
+
+const BOOTSTRAP = "test-bootstrap-token-0123456789";
+const DOMAIN = "virga.test";
+const CONTROL = "https://control.example";
+
+let env: Env;
+let dispose: () => Promise<void>;
+const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+function call(url: string, init: RequestInit & { token?: string } = {}) {
+  const headers = new Headers(init.headers);
+  if (init.token !== "") headers.set("authorization", `Bearer ${init.token ?? BOOTSTRAP}`);
+  return worker.fetch(new Request(url, { ...init, headers }), env, ctx);
+}
+
+const api = (path: string, init?: RequestInit & { token?: string }) => call(CONTROL + path, init);
+const json = (body: unknown): RequestInit => ({
+  method: "POST",
+  body: JSON.stringify(body),
+  headers: { "content-type": "application/json" },
+});
+
+const SITE: Record<string, string> = {
+  "/index.html": "<h1>home</h1>",
+  "/about.html": "<h1>about</h1>",
+  "/docs/index.html": "<h1>docs</h1>",
+  "/404.html": "<h1>lost</h1>",
+  "/assets/app.js": "console.log(1)",
+};
+const manifest = (site: Record<string, string>) =>
+  Object.entries(site).map(([path, body]) => ({ path, sha256: sha(body), size: Buffer.byteLength(body) }));
+
+async function upload(body: string, token?: string) {
+  return api(`/v1/blobs/${sha(body)}`, {
+    method: "PUT",
+    body,
+    headers: { "content-length": String(Buffer.byteLength(body)) },
+    token,
+  });
+}
+
+async function deploySite(project: string, target: "preview" | "production", site = SITE) {
+  const created = await api("/v1/deployments", json({ project, target, files: manifest(site) }));
+  expect(created.status).toBe(201);
+  const { deployment, missing } = (await created.json()) as { deployment: { id: string }; missing: string[] };
+  for (const body of Object.values(site)) {
+    if (missing.includes(sha(body))) expect((await upload(body)).status).toBe(201);
+  }
+  const done = await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST" });
+  expect(done.status).toBe(200);
+  return {
+    missing,
+    deployment: ((await done.json()) as { deployment: { id: string; url: string; productionUrl: string | null } })
+      .deployment,
+  };
+}
+
+beforeAll(async () => {
+  const proxy = await getPlatformProxy<Env>({ configPath: join(__dirname, "../wrangler.jsonc"), persist: false });
+  dispose = proxy.dispose;
+  env = {
+    ...proxy.env,
+    DEPLOY_DOMAIN: DOMAIN,
+    VIRGA_BOOTSTRAP_TOKEN: BOOTSTRAP,
+    ASSETS: { fetch: async () => new Response("dashboard") } as unknown as Fetcher,
+  };
+  const dir = join(__dirname, "../../../packages/db/migrations");
+  for (const file of readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()) {
+    for (const statement of readFileSync(join(dir, file), "utf8").split("--> statement-breakpoint")) {
+      if (statement.trim()) await env.DB.prepare(statement).run();
+    }
+  }
+});
+
+afterAll(() => dispose?.());
+
+describe("host dispatch", () => {
+  it("sends only deploy-domain hosts to the router", () => {
+    const e = { DEPLOY_DOMAIN: "example.com", CONTROL_HOST: "virga.example.com" };
+    expect(isDeploymentHost("site.example.com", e)).toBe(true);
+    expect(isDeploymentHost("virga.example.com", e)).toBe(false);
+    expect(isDeploymentHost("example.com", e)).toBe(false);
+    expect(isDeploymentHost("evilexample.com", e)).toBe(false);
+    expect(isDeploymentHost("site.example.com", {})).toBe(false);
+  });
+
+  it("serves the dashboard on the control host", async () => {
+    expect(await (await call(CONTROL + "/")).text()).toBe("dashboard");
+  });
+});
+
+describe("auth", () => {
+  it("refuses requests without a valid token", async () => {
+    expect((await api("/v1/projects", { token: "" })).status).toBe(401);
+    expect((await api("/v1/projects", { token: "wrong-token-wrong-token" })).status).toBe(401);
+    expect((await api("/v1/projects", { token: "vrg_doesnotexist" })).status).toBe(401);
+  });
+
+  it("issues API tokens that work and can be revoked", async () => {
+    const created = await api("/v1/tokens", json({ name: "ci" }));
+    expect(created.status).toBe(201);
+    const { token, id } = (await created.json()) as { token: string; id: string };
+    expect(token).toMatch(/^vrg_[0-9a-f]{64}$/);
+    expect((await api("/v1/me", { token })).status).toBe(200);
+    expect((await api(`/v1/tokens/${id}`, { method: "DELETE" })).status).toBe(200);
+    expect((await api("/v1/me", { token })).status).toBe(401);
+  });
+});
+
+describe("deploying a static site", () => {
+  it("serves a preview deployment end to end", async () => {
+    const { deployment, missing } = await deploySite("site", "preview");
+    expect(missing).toHaveLength(Object.keys(SITE).length);
+    expect(deployment.url).toBe(`https://site--${deployment.id}.${DOMAIN}`);
+    expect(deployment.productionUrl).toBeNull();
+
+    const home = await call(deployment.url + "/", { token: "" });
+    expect(home.status).toBe(200);
+    expect(home.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(home.headers.get("x-robots-tag")).toBe("noindex");
+    expect(await home.text()).toBe(SITE["/index.html"]);
+
+    expect(await (await call(deployment.url + "/about", { token: "" })).text()).toBe(SITE["/about.html"]);
+    expect(await (await call(deployment.url + "/docs/", { token: "" })).text()).toBe(SITE["/docs/index.html"]);
+
+    const slashless = await call(deployment.url + "/docs?x=1", { token: "" });
+    expect(slashless.status).toBe(308);
+    expect(slashless.headers.get("location")).toBe("/docs/?x=1");
+
+    const js = await call(deployment.url + "/assets/app.js", { token: "" });
+    expect(js.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+
+    const cached = await call(deployment.url + "/assets/app.js", {
+      token: "",
+      headers: { "if-none-match": js.headers.get("etag")! },
+    });
+    expect(cached.status).toBe(304);
+
+    const lost = await call(deployment.url + "/nope", { token: "" });
+    expect(lost.status).toBe(404);
+    expect(await lost.text()).toBe(SITE["/404.html"]);
+
+    expect((await call(deployment.url + "/", { method: "POST", token: "" })).status).toBe(405);
+    // The production hostname does not exist until a production deploy.
+    expect((await call(`https://site.${DOMAIN}/`, { token: "" })).status).toBe(404);
+  });
+
+  it("points the production hostname at a production deployment and reuses uploads", async () => {
+    const site = { ...SITE, "/index.html": "<h1>v2</h1>" };
+    const { deployment, missing } = await deploySite("site", "production", site);
+    expect(missing).toEqual([sha("<h1>v2</h1>")]);
+    expect(deployment.productionUrl).toBe(`https://site.${DOMAIN}`);
+
+    const prod = await call(`https://site.${DOMAIN}/`, { token: "" });
+    expect(await prod.text()).toBe("<h1>v2</h1>");
+    expect(prod.headers.get("x-robots-tag")).toBeNull();
+
+    const listed = (await (await api("/v1/projects/site")).json()) as { deployments: unknown[] };
+    expect(listed.deployments).toHaveLength(2);
+  });
+
+  it("will not finalize before every file is uploaded", async () => {
+    const created = await api(
+      "/v1/deployments",
+      json({ project: "partial", files: [{ path: "/index.html", sha256: sha("never sent"), size: 10 }] }),
+    );
+    const { deployment } = (await created.json()) as { deployment: { id: string; url: string } };
+    expect((await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST" })).status).toBe(409);
+    expect((await call(deployment.url + "/", { token: "" })).status).toBe(404);
+  });
+
+  it("rejects uploads whose bytes do not match the hash", async () => {
+    const res = await api(`/v1/blobs/${sha("expected")}`, {
+      method: "PUT",
+      body: "something else",
+      headers: { "content-length": "14" },
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects bad project names and unsafe paths", async () => {
+    const file = { path: "/index.html", sha256: sha("x"), size: 1 };
+    expect((await api("/v1/deployments", json({ project: "Bad_Name", files: [file] }))).status).toBe(400);
+    expect((await api("/v1/deployments", json({ project: "a--b", files: [file] }))).status).toBe(400);
+    expect(
+      (await api("/v1/deployments", json({ project: "ok", files: [{ ...file, path: "/../etc/passwd" }] }))).status,
+    ).toBe(400);
+  });
+});
+
+describe("team isolation", () => {
+  let otherToken: string;
+
+  beforeAll(async () => {
+    // A second team with its own API token, inserted directly.
+    otherToken = "vrg_" + "b".repeat(64);
+    await env.DB.prepare("INSERT INTO teams (id, slug, name, created_at) VALUES ('team-b', 'b', 'B', 0)").run();
+    await env.DB.prepare(
+      "INSERT INTO api_tokens (id, team_id, name, token_hash, created_at) VALUES ('tok-b', 'team-b', 'b', ?, 0)",
+    )
+      .bind(sha(otherToken))
+      .run();
+  });
+
+  it("does not let another team take a project name or see its deployments", async () => {
+    const files = manifest(SITE);
+    const taken = await api("/v1/deployments", { ...json({ project: "site", files }), token: otherToken });
+    expect(taken.status).toBe(409);
+    expect((await api("/v1/projects/site", { token: otherToken })).status).toBe(404);
+    expect(
+      ((await (await api("/v1/projects", { token: otherToken })).json()) as { projects: unknown[] }).projects,
+    ).toEqual([]);
+  });
+
+  it("does not let a team claim a file it never uploaded by knowing its hash", async () => {
+    const files = manifest(SITE);
+    const created = await api("/v1/deployments", { ...json({ project: "other", files }), token: otherToken });
+    expect(created.status).toBe(201);
+    const { deployment, missing } = (await created.json()) as { deployment: { id: string }; missing: string[] };
+    // Team A uploaded all of these, yet team B must still upload its own copies.
+    expect(missing).toHaveLength(files.length);
+    const finalize = await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST", token: otherToken });
+    expect(finalize.status).toBe(409);
+  });
+});

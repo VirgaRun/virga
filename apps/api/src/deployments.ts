@@ -1,0 +1,250 @@
+import { isSha256, MAX_FILE_SIZE_BYTES, type ManifestFile, parseManifest, validateProjectName } from "@virga/config";
+import {
+  blobKey,
+  blobs,
+  type Db,
+  deployments,
+  type HostRecord,
+  hostKey,
+  manifestKey,
+  projects,
+  type StoredManifest,
+} from "@virga/db";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { type Context, Hono } from "hono";
+import type { AppEnv } from "./env";
+import { chunk, HttpError, randomId, sha256Hex } from "./util";
+
+type Deployment = typeof deployments.$inferSelect;
+
+/** Manifest of a deployment that is still uploading. R2 is strongly consistent; KV is not. */
+const pendingManifestKey = (deploymentId: string) => `manifests/${deploymentId}.json`;
+
+function deployDomain(c: Context<AppEnv>): string {
+  const domain = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  if (!domain) {
+    throw new HttpError(409, "This server has no DEPLOY_DOMAIN set, so it cannot serve deployments yet.");
+  }
+  return domain;
+}
+
+/** Public URL of a hostname, mirroring the scheme and port the API was reached on. */
+function urlFor(c: Context<AppEnv>, hostname: string): string {
+  const { protocol, port } = new URL(c.req.url);
+  return `${protocol}//${hostname}${port ? `:${port}` : ""}`;
+}
+
+function present(c: Context<AppEnv>, d: Deployment, projectName: string) {
+  const domain = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  return {
+    id: d.id,
+    project: projectName,
+    target: d.target,
+    status: d.status,
+    url: urlFor(c, d.hostname),
+    productionUrl: d.target === "production" && domain ? urlFor(c, `${projectName}.${domain}`) : null,
+    fileCount: d.fileCount,
+    totalSize: d.totalSize,
+    createdAt: d.createdAt,
+    readyAt: d.readyAt,
+  };
+}
+
+/** Which of these hashes has the team not uploaded yet? */
+async function findMissing(db: Db, teamId: string, hashes: string[]): Promise<string[]> {
+  const have = new Set<string>();
+  // D1 allows 100 bound parameters per statement.
+  for (const group of chunk(hashes, 90)) {
+    const rows = await db
+      .select({ sha256: blobs.sha256 })
+      .from(blobs)
+      .where(and(eq(blobs.teamId, teamId), inArray(blobs.sha256, group)));
+    for (const row of rows) have.add(row.sha256);
+  }
+  return hashes.filter((h) => !have.has(h));
+}
+
+export const projectRoutes = new Hono<AppEnv>();
+
+projectRoutes.get("/", async (c) => {
+  const rows = await c.get("db").query.projects.findMany({
+    where: eq(projects.teamId, c.get("principal").teamId),
+    orderBy: desc(projects.createdAt),
+  });
+  const domain = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  return c.json({
+    projects: rows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      createdAt: p.createdAt,
+      productionUrl: p.productionDeploymentId && domain ? urlFor(c, `${p.name}.${domain}`) : null,
+    })),
+  });
+});
+
+projectRoutes.get("/:name", async (c) => {
+  const db = c.get("db");
+  const project = await db.query.projects.findFirst({
+    where: and(eq(projects.name, c.req.param("name")), eq(projects.teamId, c.get("principal").teamId)),
+  });
+  if (!project) throw new HttpError(404, "Project not found.");
+  const rows = await db.query.deployments.findMany({
+    where: eq(deployments.projectId, project.id),
+    orderBy: desc(deployments.createdAt),
+    limit: 50,
+  });
+  const domain = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  return c.json({
+    project: {
+      id: project.id,
+      name: project.name,
+      createdAt: project.createdAt,
+      productionDeploymentId: project.productionDeploymentId,
+      productionUrl: project.productionDeploymentId && domain ? urlFor(c, `${project.name}.${domain}`) : null,
+    },
+    deployments: rows.map((d) => present(c, d, project.name)),
+  });
+});
+
+export const deploymentRoutes = new Hono<AppEnv>();
+
+// Step 1: declare the files. Creates the project on first deploy and answers
+// with the hashes the client still has to upload.
+deploymentRoutes.post("/", async (c) => {
+  const domain = deployDomain(c);
+  const db = c.get("db");
+  const { teamId } = c.get("principal");
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) throw new HttpError(400, "The request body must be JSON.");
+
+  const name = body.project;
+  if (typeof name !== "string") throw new HttpError(400, "project is required.");
+  const nameError = validateProjectName(name);
+  if (nameError) throw new HttpError(400, nameError);
+  if (`${name}.${domain}` === c.env.CONTROL_HOST?.trim().toLowerCase()) {
+    throw new HttpError(400, `"${name}" is reserved on this server.`);
+  }
+
+  const target = body.target ?? "preview";
+  if (target !== "preview" && target !== "production") {
+    throw new HttpError(400, 'target must be "preview" or "production".');
+  }
+
+  const parsed = parseManifest(body.files);
+  if ("error" in parsed) throw new HttpError(400, parsed.error);
+  const files: ManifestFile[] = parsed.files;
+
+  await db.insert(projects).values({ id: randomId(), teamId, name, createdAt: Date.now() }).onConflictDoNothing();
+  const project = await db.query.projects.findFirst({ where: eq(projects.name, name) });
+  if (!project || project.teamId !== teamId) {
+    throw new HttpError(409, `The project name "${name}" is already taken.`);
+  }
+
+  const id = randomId(10);
+  const manifest: StoredManifest = {};
+  let totalSize = 0;
+  for (const f of files) {
+    manifest[f.path] = [f.sha256, f.size];
+    totalSize += f.size;
+  }
+  await c.env.BUCKET.put(pendingManifestKey(id), JSON.stringify(manifest));
+
+  const row: Deployment = {
+    id,
+    projectId: project.id,
+    teamId,
+    target,
+    status: "uploading",
+    // Project names cannot contain "--", so a deployment hostname can never
+    // be claimed as the production hostname of another project.
+    hostname: `${name}--${id}.${domain}`,
+    fileCount: files.length,
+    totalSize,
+    createdAt: Date.now(),
+    readyAt: null,
+  };
+  await db.insert(deployments).values(row);
+
+  const missing = await findMissing(db, teamId, [...new Set(files.map((f) => f.sha256))]);
+  return c.json({ deployment: present(c, row, name), missing }, 201);
+});
+
+// Step 3: every file is uploaded; make the deployment reachable.
+deploymentRoutes.post("/:id/finalize", async (c) => {
+  const domain = deployDomain(c);
+  const db = c.get("db");
+  const { teamId } = c.get("principal");
+  const deployment = await db.query.deployments.findFirst({
+    where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, teamId)),
+  });
+  if (!deployment) throw new HttpError(404, "Deployment not found.");
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
+  if (!project) throw new HttpError(404, "Deployment not found.");
+  if (deployment.status === "ready") return c.json({ deployment: present(c, deployment, project.name) });
+  if (deployment.status !== "uploading") throw new HttpError(409, "This deployment failed and cannot be finalized.");
+
+  const pending = await c.env.BUCKET.get(pendingManifestKey(deployment.id));
+  if (!pending) throw new HttpError(409, "The deployment's file list is gone. Start a new deployment.");
+  const manifest = (await pending.json()) as StoredManifest;
+
+  const hashes = [...new Set(Object.values(manifest).map(([sha256]) => sha256))];
+  const missing = await findMissing(db, teamId, hashes);
+  if (missing.length > 0) {
+    throw new HttpError(409, `${missing.length} file(s) have not been uploaded yet.`, {
+      missing: missing.slice(0, 100),
+    });
+  }
+
+  // Manifest first, hostnames second: a hostname must never point at a
+  // deployment whose manifest is not there yet.
+  await c.env.ROUTES.put(manifestKey(deployment.id), JSON.stringify(manifest));
+  const record = (production: boolean): string =>
+    JSON.stringify({ deploymentId: deployment.id, teamId, production } satisfies HostRecord);
+  await c.env.ROUTES.put(hostKey(deployment.hostname), record(false));
+
+  const readyAt = Date.now();
+  if (deployment.target === "production") {
+    await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), record(true));
+    await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
+  }
+  await db.update(deployments).set({ status: "ready", readyAt }).where(eq(deployments.id, deployment.id));
+  await c.env.BUCKET.delete(pendingManifestKey(deployment.id));
+
+  return c.json({ deployment: present(c, { ...deployment, status: "ready", readyAt }, project.name) });
+});
+
+deploymentRoutes.get("/:id", async (c) => {
+  const db = c.get("db");
+  const deployment = await db.query.deployments.findFirst({
+    where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, c.get("principal").teamId)),
+  });
+  if (!deployment) throw new HttpError(404, "Deployment not found.");
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
+  return c.json({ deployment: present(c, deployment, project?.name ?? "") });
+});
+
+export const blobRoutes = new Hono<AppEnv>();
+
+// Step 2: upload one file, addressed by its hash. The server checks the hash
+// itself and stores the blob under the caller's team only.
+blobRoutes.put("/:sha256", async (c) => {
+  const sha256 = c.req.param("sha256");
+  if (!isSha256(sha256)) throw new HttpError(400, "The blob address must be a lowercase hex sha256.");
+  const { teamId } = c.get("principal");
+
+  const declared = Number(c.req.header("content-length"));
+  if (!Number.isInteger(declared) || declared < 0) throw new HttpError(411, "Content-Length is required.");
+  if (declared > MAX_FILE_SIZE_BYTES) throw new HttpError(413, "The file is too large.");
+
+  const body = await c.req.arrayBuffer();
+  if (body.byteLength > MAX_FILE_SIZE_BYTES) throw new HttpError(413, "The file is too large.");
+  if ((await sha256Hex(body)) !== sha256) throw new HttpError(400, "The uploaded bytes do not match the sha256.");
+
+  await c.env.BUCKET.put(blobKey(teamId, sha256), body);
+  await c
+    .get("db")
+    .insert(blobs)
+    .values({ teamId, sha256, size: body.byteLength, createdAt: Date.now() })
+    .onConflictDoNothing();
+  return c.json({ ok: true }, 201);
+});

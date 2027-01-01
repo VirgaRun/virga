@@ -1,0 +1,78 @@
+# AGENTS.md
+
+Guidance for AI agents and new contributors working in this repository.
+
+## What this is
+
+Virga is an open-source deployment platform (in the spirit of Vercel) that runs on Cloudflare. This is the **public** repository, licensed AGPL-3.0. A separate private repository, `virga-cloud`, holds only what the hosted service needs (billing, metering, abuse controls). The plan and roadmap are in `docs/plan.md`; read it before starting anything large.
+
+Current state: phase 1 of the plan. Static sites deploy end to end from the CLI. There is no build pipeline, Git integration or framework support yet.
+
+## Layout
+
+- `apps/platform` — the deployable all-in-one Worker (`wrangler.jsonc` lives here). Dispatches by hostname to the router, the API, or the dashboard's static files.
+- `apps/api` — the control-plane API (Hono), mounted at `/v1`. A library; it has no Worker config of its own.
+- `apps/router` — serves hosted sites: hostname → KV → R2. A library, and the hot path for every visitor.
+- `apps/dashboard` — React + Vite single-page app, served by the platform Worker.
+- `apps/web` — the public website and docs (Astro, static). It is deployed with `virga deploy`.
+- `packages/cli` — the `virga` command line (Node, bundled with esbuild).
+- `packages/config` — validation rules shared by the CLI and the API (project names, manifests, `virga.json`).
+- `packages/db` — Drizzle schema for D1, generated SQL migrations, and the KV/R2 key helpers.
+
+Planned but not created yet: `apps/builder`, `packages/adapters`.
+
+## Commands
+
+Run from the repository root. Node 22.23+ and pnpm are required.
+
+- `pnpm install`
+- `pnpm dev` — builds the dashboard, applies local migrations, runs the platform Worker on `http://localhost:8787`. Needs `apps/platform/.dev.vars` (copy `.dev.vars.example`).
+- `pnpm test` — all tests. `apps/platform/test` runs the whole Worker against local D1, KV and R2.
+- `pnpm typecheck`
+- `pnpm build`
+- `pnpm lint` / `pnpm format` — Biome lint and formatting; `format` applies fixes.
+- `pnpm check` — lint, typecheck, test and build: exactly what CI runs. Run it before finishing any change.
+- `pnpm db:generate` — regenerate SQL migrations after changing `packages/db/src/schema.ts`.
+
+To try a deploy locally: `VIRGA_API_URL=http://localhost:8787 VIRGA_TOKEN=<bootstrap token> node packages/cli/dist/virga.js deploy apps/web/dist --project demo`.
+
+## How a deployment works
+
+1. `POST /v1/deployments` with a manifest (`path`, `sha256`, `size` per file). The API answers with the hashes it does not have yet.
+2. `PUT /v1/blobs/:sha256` for each missing file. The server re-hashes the bytes.
+3. `POST /v1/deployments/:id/finalize` writes the manifest and hostnames to KV. Only then is the deployment reachable.
+
+Hostnames: a deployment is `<project>--<id>.<DEPLOY_DOMAIN>`; production is `<project>.<DEPLOY_DOMAIN>`.
+
+## Rules that must keep holding
+
+These are security and correctness invariants. Changing one needs a deliberate decision, not a refactor.
+
+- **Blobs are per team.** R2 keys are `blobs/<teamId>/<sha256>` and a team must upload bytes itself. Never deduplicate across teams: knowing a hash must not grant access to a file.
+- **Project names cannot contain `--`.** That is what stops a project's production hostname from colliding with another project's deployment hostname.
+- **Every query is scoped by `teamId`** taken from the authenticated principal, never from the request body.
+- **Tokens and session ids are stored only as SHA-256 hashes.** The raw value is returned once.
+- **Cookie-authenticated writes check `Origin`.** Bearer-token requests do not need it.
+- **Manifest before hostname.** Write `manifest:<id>` to KV before any `host:` key points at it.
+- **The CLI never uploads dotfiles, `node_modules` or symlink targets.** Do not relax this without an explicit opt-in.
+- **The router stays small.** It runs on every request to every hosted site: no database queries, no extra subrequests.
+
+## Conventions
+
+- TypeScript everywhere, strict mode, ES modules. Workspace packages export their TypeScript source directly; bundlers (wrangler, Vite, esbuild) compile it.
+- Validation that both the CLI and API need belongs in `packages/config`.
+- API errors are thrown as `HttpError` and rendered as `{ "error": { "message": "..." } }`. Messages are written for the person using the CLI.
+- Schema changes: edit `schema.ts`, run `pnpm db:generate`, commit the generated SQL. Never edit an applied migration.
+- New dependencies: prefer none. pnpm's minimum-release-age check is on; do not add exclusions to get a brand-new version in.
+- Secrets live in `.dev.vars` locally and Worker secrets in production. Never commit them, and never log tokens.
+- Tests accompany behaviour changes. Anything touching auth, team scoping or routing needs a test in `apps/platform/test`.
+
+## Public and private boundary
+
+- Nothing in this repository may import from, or depend on, `virga-cloud`.
+- Cloud-only concerns (billing, plans, quotas, abuse detection) do not belong here. If the core needs a seam for them, add a neutral extension point here and implement it in the private repository.
+- The website (`apps/web`) must describe only what exists, and label the rest as planned.
+
+## Not yet verified
+
+The install path into a live Cloudflare account (`pnpm run deploy` in `apps/platform`, resource auto-provisioning, wildcard routes) and GitHub sign-in against the real GitHub have not been exercised. Treat the first real deploy as a test and update `apps/web/src/pages/docs/self-hosting.md` with what you learn.

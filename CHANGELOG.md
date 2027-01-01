@@ -1,0 +1,15 @@
+# Changelog
+
+Notable changes to Virga are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Virga has not made a versioned release yet.
+
+## Unreleased
+
+### Added
+
+- Platform Worker combining the dashboard, API and deployment router
+- Static deployments from the CLI, with a preview URL per deployment and a production URL per project
+- Content-addressed uploads, stored per team, so repeat deploys only send changed files
+- GitHub sign-in, access tokens, and a bootstrap token for first-run setup
+- Dashboard for projects, deployments and access tokens
+- `virga` CLI: `login`, `logout`, `whoami`, `deploy`, `projects`
+- Website and documentation

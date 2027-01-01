@@ -1,0 +1,30 @@
+{
+  // The all-in-one Virga Worker: dashboard, API and deployment router.
+  // This is what a self-hosted install deploys.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "virga",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // DEPLOY_DOMAIN, CONTROL_HOST and friends are set per install (dashboard or
+  // `wrangler secret put`), so a redeploy must not wipe them.
+  "keep_vars": true,
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "../dashboard/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Every request goes through the Worker first: deployment hostnames must
+    // never be answered with dashboard files.
+    "run_worker_first": true
+  },
+  // No ids here: wrangler creates these resources on first deploy.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "virga",
+      "migrations_dir": "../../packages/db/migrations"
+    }
+  ],
+  "kv_namespaces": [{ "binding": "ROUTES" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "virga" }]
+}

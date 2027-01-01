@@ -1,0 +1,23 @@
+{
+  "name": "@virga/api",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@virga/config": "workspace:*",
+    "@virga/db": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "typescript": "^7.1.2"
+  }
+}

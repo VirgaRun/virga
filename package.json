@@ -1,0 +1,40 @@
+{
+  "name": "virga-monorepo",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@12.10.1",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "dev": "pnpm --filter @virga/dashboard build && pnpm --filter @virga/platform dev",
+    "db:generate": "pnpm --filter @virga/db generate",
+    "db:migrate:local": "pnpm --filter @virga/platform migrate:local",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "turbo": "^2.11.19",
+    "typescript": "^7.1.2"
+  },
+  "description": "Open-source deployment platform that runs on your own Cloudflare account.",
+  "keywords": [
+    "cloudflare",
+    "workers",
+    "deployment",
+    "hosting",
+    "self-hosted",
+    "paas"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VirgaRun/virga.git"
+  },
+  "bugs": "https://github.com/VirgaRun/virga/issues"
+}
