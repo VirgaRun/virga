@@ -59,6 +59,17 @@ Limits: 20,000 files per deployment, 25 MB per file.
 - A `404.html` at the root is used for missing pages.
 - Preview deployments send `X-Robots-Tag: noindex`, so search engines skip them.
 
+## Promote and roll back
+
+Every deployment stays available at its own URL. To make an existing one the production deployment, promote it:
+
+```sh
+virga deployments --project my-site   # list ids, newest first
+virga promote k3v9x0q2ab               # or pass the deployment URL
+```
+
+This is also how you roll back: promote the deployment that was live before. Nothing is rebuilt or re-uploaded; only the production hostname changes. Visitors see the change within about a minute.
+
 ## Other commands
 
 ```sh

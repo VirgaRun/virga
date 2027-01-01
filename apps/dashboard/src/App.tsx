@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
-import { Link, NavLink, Route, Routes, useParams } from "react-router";
+import { Link, NavLink, Route, Routes, useLocation, useParams } from "react-router";
 import {
   ApiError,
   api,
@@ -33,17 +33,62 @@ function useApi<T>(path: string): [Load<T>, () => void] {
 }
 
 function Loaded<T>({ load, children }: { load: Load<T>; children: (data: T) => ReactNode }) {
-  if (load.state === "loading") return <p className="muted">Loading…</p>;
-  if (load.state === "error") return <p className="error">{load.message}</p>;
+  if (load.state === "loading") return <p className="muted pad">Loading…</p>;
+  if (load.state === "error") return <p className="error pad">{load.message}</p>;
   return <>{children(load.data)}</>;
 }
 
-const date = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+function ago(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(ms).toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+const fullDate = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} kB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const host = (url: string) => new URL(url).host;
+
+function Logo({ size = 24 }: { size?: number }) {
+  return <img src="/favicon.svg" width={size} height={size} alt="Virga" className="logo" />;
+}
+
+/** A coloured circle with an initial, standing in for a team or project avatar. */
+function Avatar({ name, size = 22 }: { name: string; size?: number }) {
+  let hue = 0;
+  for (const ch of name) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  return (
+    <span
+      className="avatar"
+      style={{
+        width: size,
+        height: size,
+        fontSize: size * 0.48,
+        background: `linear-gradient(135deg, hsl(${hue} 80% 55%), hsl(${(hue + 60) % 360} 80% 45%))`,
+      }}
+      aria-hidden="true"
+    >
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+function StatusDot({ status }: { status: Deployment["status"] }) {
+  const label = status === "ready" ? "Ready" : status === "failed" ? "Error" : "Uploading";
+  return (
+    <span className="status">
+      <span className={`dot ${status}`} aria-hidden="true" />
+      {label}
+    </span>
+  );
 }
 
 export function App() {
@@ -73,23 +118,7 @@ export function App() {
 
   return (
     <>
-      <header className="top">
-        <Link to="/" className="brand">
-          virga
-        </Link>
-        <nav>
-          <NavLink to="/" end>
-            Projects
-          </NavLink>
-          <NavLink to="/tokens">Tokens</NavLink>
-        </nav>
-        <span className="who">
-          {me.user?.login ?? `${me.via} token`} · {me.team?.name}
-        </span>
-        <button type="button" className="link" onClick={signOut}>
-          Sign out
-        </button>
-      </header>
+      <Header me={me} onSignOut={signOut} />
       <main>
         {meta && !meta.deployDomain && (
           <p className="notice">
@@ -99,12 +128,84 @@ export function App() {
         )}
         <Routes>
           <Route path="/" element={<Projects />} />
-          <Route path="/projects/:name" element={<ProjectPage />} />
           <Route path="/tokens" element={<Tokens />} />
-          <Route path="*" element={<p className="muted">Page not found.</p>} />
+          <Route path="/projects/:name" element={<ProjectOverview />} />
+          <Route path="/projects/:name/deployments" element={<ProjectDeployments />} />
+          <Route path="*" element={<p className="muted pad">Page not found.</p>} />
         </Routes>
       </main>
     </>
+  );
+}
+
+/** Two rows: a breadcrumb of team and project, then tabs for the current scope. */
+function Header({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+  const { pathname } = useLocation();
+  const project = pathname.startsWith("/projects/") ? decodeURIComponent(pathname.split("/")[2] ?? "") : null;
+  const teamName = me.team?.name ?? "Team";
+  const userName = me.user?.login ?? `${me.via} token`;
+
+  return (
+    <header className="header">
+      <div className="crumbs">
+        <Link to="/" className="crumb-logo" aria-label="Virga home">
+          <Logo />
+        </Link>
+        <span className="slash" aria-hidden="true">
+          /
+        </span>
+        <Link to="/" className="crumb">
+          <Avatar name={teamName} />
+          {teamName}
+        </Link>
+        {project && (
+          <>
+            <span className="slash" aria-hidden="true">
+              /
+            </span>
+            <Link to={`/projects/${project}`} className="crumb">
+              {project}
+            </Link>
+          </>
+        )}
+        <span className="spacer" />
+        <a className="header-link" href="https://virga.run/docs/" target="_blank" rel="noreferrer">
+          Docs
+        </a>
+        <details className="user-menu">
+          <summary aria-label="Account menu">
+            {me.user?.avatarUrl ? (
+              <img src={me.user.avatarUrl} alt="" width={28} height={28} className="avatar-img" />
+            ) : (
+              <Avatar name={userName} size={28} />
+            )}
+          </summary>
+          <div className="menu">
+            <p className="menu-title">{userName}</p>
+            <button type="button" onClick={onSignOut}>
+              Log out
+            </button>
+          </div>
+        </details>
+      </div>
+      <nav className="tabs" aria-label={project ? "Project" : "Team"}>
+        {project ? (
+          <>
+            <NavLink to={`/projects/${project}`} end>
+              Overview
+            </NavLink>
+            <NavLink to={`/projects/${project}/deployments`}>Deployments</NavLink>
+          </>
+        ) : (
+          <>
+            <NavLink to="/" end>
+              Overview
+            </NavLink>
+            <NavLink to="/tokens">Tokens</NavLink>
+          </>
+        )}
+      </nav>
+    </header>
   );
 }
 
@@ -127,32 +228,35 @@ function SignIn({ meta, onSignedIn }: { meta: Meta | null; onSignedIn: () => voi
 
   return (
     <main className="center">
-      <div className="card signin">
-        <h1 className="brand">virga</h1>
+      <div className="signin">
+        <Logo size={44} />
+        <h1>Log in to Virga</h1>
         {meta?.githubLogin && (
           <>
-            <a className="button primary" href="/v1/auth/github">
-              Sign in with GitHub
+            <a className="button primary wide" href="/v1/auth/github">
+              Continue with GitHub
             </a>
-            <p className="muted or">or</p>
+            <p className="divider">
+              <span>or</span>
+            </p>
           </>
         )}
         <form onSubmit={submit}>
-          <label htmlFor="token">Access token</label>
           <input
-            id="token"
+            aria-label="Access token"
             type="password"
             autoComplete="off"
             value={token}
             onChange={(e) => setTokenInput(e.target.value)}
-            placeholder="vrg_… or the bootstrap token"
+            placeholder="Access token"
             required
           />
-          <button className="button" type="submit">
-            Sign in with token
+          <button className={`button wide ${meta?.githubLogin ? "" : "primary"}`} type="submit">
+            Continue with token
           </button>
           {error && <p className="error">{error}</p>}
         </form>
+        <p className="muted small">Use a token from the Tokens page, or this server's bootstrap token.</p>
       </div>
     </main>
   );
@@ -160,100 +264,230 @@ function SignIn({ meta, onSignedIn }: { meta: Meta | null; onSignedIn: () => voi
 
 function Projects() {
   const [load] = useApi<{ projects: Project[] }>("/projects");
+  const [query, setQuery] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
+
   return (
     <>
-      <h1>Projects</h1>
+      <div className="toolbar">
+        <input
+          type="search"
+          aria-label="Search projects"
+          placeholder="Search Projects…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <button type="button" className="button primary" onClick={() => setShowHelp((v) => !v)}>
+          Add New…
+        </button>
+      </div>
+      {showHelp && <DeployHelp />}
       <Loaded load={load}>
-        {({ projects }) =>
-          projects.length === 0 ? (
-            <div className="card empty">
-              <p>No projects yet. Deploy a folder of static files to create one:</p>
-              <pre>
-                virga login --api {location.origin}
-                {"\n"}virga deploy ./dist --project my-site
-              </pre>
-            </div>
-          ) : (
-            <ul className="list">
-              {projects.map((p) => (
-                <li key={p.id} className="card row">
-                  <Link to={`/projects/${p.name}`} className="title">
-                    {p.name}
-                  </Link>
-                  {p.productionUrl ? (
-                    <a href={p.productionUrl} target="_blank" rel="noreferrer">
-                      {new URL(p.productionUrl).host}
-                    </a>
-                  ) : (
-                    <span className="muted">No production deployment</span>
-                  )}
-                  <span className="muted">Created {date(p.createdAt)}</span>
+        {({ projects }) => {
+          const shown = projects.filter((p) => p.name.includes(query.trim().toLowerCase()));
+          if (projects.length === 0) {
+            return (
+              <div className="empty">
+                <h2>Deploy your first project</h2>
+                <p className="muted">Projects are created the first time you deploy to a new name.</p>
+                <DeployHelp />
+              </div>
+            );
+          }
+          if (shown.length === 0) return <p className="muted pad">No projects match “{query}”.</p>;
+          return (
+            <ul className="grid">
+              {shown.map((p) => (
+                <li key={p.id} className="card project-card">
+                  <Link to={`/projects/${p.name}`} className="card-link" aria-label={p.name} />
+                  <div className="project-head">
+                    <Avatar name={p.name} size={32} />
+                    <div>
+                      <p className="project-name">{p.name}</p>
+                      {p.productionUrl ? (
+                        <a className="project-domain" href={p.productionUrl} target="_blank" rel="noreferrer">
+                          {host(p.productionUrl)}
+                        </a>
+                      ) : (
+                        <span className="muted small">No production deployment</span>
+                      )}
+                    </div>
+                  </div>
+                  <p className="muted small">Created {ago(p.createdAt)}</p>
                 </li>
               ))}
             </ul>
-          )
-        }
+          );
+        }}
       </Loaded>
     </>
   );
 }
 
-function ProjectPage() {
-  const { name } = useParams();
-  const [load] = useApi<{ project: Project & { productionDeploymentId: string | null }; deployments: Deployment[] }>(
-    `/projects/${encodeURIComponent(name ?? "")}`,
+function DeployHelp() {
+  return (
+    <div className="card help">
+      <p>Deploy a folder of static files from your terminal:</p>
+      <pre>
+        virga login --api {location.origin}
+        {"\n"}virga deploy ./dist --project my-site --prod
+      </pre>
+    </div>
   );
+}
+
+type ProjectDetail = {
+  project: Project & { productionDeploymentId: string | null };
+  deployments: Deployment[];
+};
+
+function useProject(): [Load<ProjectDetail>, () => void, string] {
+  const { name = "" } = useParams();
+  const [load, reload] = useApi<ProjectDetail>(`/projects/${encodeURIComponent(name)}`);
+  return [load, reload, name];
+}
+
+function ProjectOverview() {
+  const [load, , name] = useProject();
+  return (
+    <Loaded load={load}>
+      {({ project, deployments }) => {
+        const production = deployments.find((d) => d.current);
+        return (
+          <>
+            <div className="page-head">
+              <h1>{name}</h1>
+              {project.productionUrl && (
+                <a className="button primary" href={project.productionUrl} target="_blank" rel="noreferrer">
+                  Visit
+                </a>
+              )}
+            </div>
+            <section>
+              <h2>Production Deployment</h2>
+              {production && project.productionUrl ? (
+                <div className="card production">
+                  <div className="preview">
+                    {/* A live, inert miniature of the site: no scripts, no interaction. */}
+                    <iframe src={project.productionUrl} title={`Preview of ${name}`} sandbox="" tabIndex={-1} />
+                  </div>
+                  <dl>
+                    <dt>Deployment</dt>
+                    <dd>
+                      <a href={production.url} target="_blank" rel="noreferrer">
+                        {host(production.url)}
+                      </a>
+                    </dd>
+                    <dt>Domains</dt>
+                    <dd>
+                      <a href={project.productionUrl} target="_blank" rel="noreferrer">
+                        {host(project.productionUrl)}
+                      </a>
+                    </dd>
+                    <dt>Status</dt>
+                    <dd>
+                      <StatusDot status={production.status} />
+                    </dd>
+                    <dt>Created</dt>
+                    <dd title={fullDate(production.createdAt)}>{ago(production.createdAt)}</dd>
+                    <dt>Files</dt>
+                    <dd>
+                      {production.fileCount} · {bytes(production.totalSize)}
+                    </dd>
+                  </dl>
+                </div>
+              ) : (
+                <div className="card help">
+                  <p>No production deployment yet. Deploy with the production flag:</p>
+                  <pre>virga deploy ./dist --project {name} --prod</pre>
+                </div>
+              )}
+            </section>
+            <section>
+              <div className="section-head">
+                <h2>Recent Deployments</h2>
+                <Link to={`/projects/${name}/deployments`}>View all</Link>
+              </div>
+              <DeploymentList deployments={deployments.slice(0, 5)} />
+            </section>
+          </>
+        );
+      }}
+    </Loaded>
+  );
+}
+
+function ProjectDeployments() {
+  const [load, reload] = useProject();
+  const [error, setError] = useState<string | null>(null);
+
+  async function promote(d: Deployment) {
+    if (!confirm(`Make ${host(d.url)} the production deployment?`)) return;
+    setError(null);
+    try {
+      await api(`/deployments/${d.id}/promote`, { method: "POST" });
+      reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   return (
     <>
-      <p className="crumbs">
-        <Link to="/">Projects</Link> / {name}
-      </p>
-      <h1>{name}</h1>
+      <div className="page-head">
+        <h1>Deployments</h1>
+      </div>
+      {error && <p className="error">{error}</p>}
       <Loaded load={load}>
-        {({ project, deployments }) => (
-          <>
-            {project.productionUrl && (
-              <p>
-                Production:{" "}
-                <a href={project.productionUrl} target="_blank" rel="noreferrer">
-                  {project.productionUrl}
-                </a>
-              </p>
-            )}
-            <h2>Deployments</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Deployment</th>
-                  <th>Target</th>
-                  <th>Status</th>
-                  <th>Files</th>
-                  <th>Created</th>
-                </tr>
-              </thead>
-              <tbody>
-                {deployments.map((d) => (
-                  <tr key={d.id}>
-                    <td>
-                      <a href={d.url} target="_blank" rel="noreferrer">
-                        {new URL(d.url).host}
-                      </a>
-                      {d.id === project.productionDeploymentId && <span className="badge">current</span>}
-                    </td>
-                    <td>{d.target}</td>
-                    <td className={`status ${d.status}`}>{d.status}</td>
-                    <td>
-                      {d.fileCount} · {bytes(d.totalSize)}
-                    </td>
-                    <td>{date(d.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        )}
+        {({ deployments }) => <DeploymentList deployments={deployments} onPromote={promote} />}
       </Loaded>
     </>
+  );
+}
+
+function DeploymentList({
+  deployments,
+  onPromote,
+}: {
+  deployments: Deployment[];
+  onPromote?: (d: Deployment) => void;
+}) {
+  if (deployments.length === 0) return <p className="muted pad">No deployments yet.</p>;
+  return (
+    <ul className="rows">
+      {deployments.map((d) => (
+        <li key={d.id} className="row">
+          <div className="row-main">
+            <a href={d.url} target="_blank" rel="noreferrer" className="mono strong">
+              {d.id}
+            </a>
+            <span className="muted small">
+              {d.target === "production" ? "Production" : "Preview"}
+              {d.current && <span className="badge">Current</span>}
+            </span>
+          </div>
+          <div className="row-status">
+            <StatusDot status={d.status} />
+            <span className="muted small" title={fullDate(d.createdAt)}>
+              {ago(d.createdAt)}
+            </span>
+          </div>
+          <div className="row-meta muted small">
+            {d.fileCount} files · {bytes(d.totalSize)}
+          </div>
+          <div className="row-actions">
+            <a className="button small" href={d.url} target="_blank" rel="noreferrer">
+              Visit
+            </a>
+            {onPromote && d.status === "ready" && !d.current && (
+              <button type="button" className="button small" onClick={() => onPromote(d)}>
+                Promote to Production
+              </button>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -288,63 +522,64 @@ function Tokens() {
 
   return (
     <>
-      <h1>Access tokens</h1>
-      <p className="muted">Tokens let the CLI and CI deploy to this team. A token is shown once, when it is created.</p>
-      <form className="inline" onSubmit={create}>
-        <input
-          aria-label="Token name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Name, e.g. laptop or github-actions"
-          maxLength={80}
-          required
-        />
-        <button className="button primary" type="submit">
-          Create token
-        </button>
-      </form>
-      {error && <p className="error">{error}</p>}
-      {created && (
-        <div className="card created">
-          <p>Copy this token now. It will not be shown again.</p>
-          <pre>{created}</pre>
-          <button type="button" className="button" onClick={() => navigator.clipboard.writeText(created)}>
-            Copy
+      <div className="page-head">
+        <h1>Tokens</h1>
+      </div>
+      <section className="card settings">
+        <h2>Create Token</h2>
+        <p className="muted">
+          Tokens let the CLI and CI deploy to this team. A token is shown once, when it is created.
+        </p>
+        <form className="inline" onSubmit={create}>
+          <input
+            aria-label="Token name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Token name, e.g. laptop or github-actions"
+            maxLength={80}
+            required
+          />
+          <button className="button primary" type="submit">
+            Create
           </button>
-          <button type="button" className="link" onClick={() => setCreated(null)}>
-            Done
-          </button>
-        </div>
-      )}
+        </form>
+        {error && <p className="error">{error}</p>}
+        {created && (
+          <div className="created">
+            <p>Copy this token now. It will not be shown again.</p>
+            <pre>{created}</pre>
+            <button type="button" className="button small" onClick={() => navigator.clipboard.writeText(created)}>
+              Copy
+            </button>{" "}
+            <button type="button" className="button small" onClick={() => setCreated(null)}>
+              Done
+            </button>
+          </div>
+        )}
+      </section>
       <Loaded load={load}>
         {({ tokens }) =>
           tokens.length === 0 ? (
-            <p className="muted">No tokens yet.</p>
+            <p className="muted pad">No tokens yet.</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Created</th>
-                  <th>Last used</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {tokens.map((t) => (
-                  <tr key={t.id}>
-                    <td>{t.name}</td>
-                    <td>{date(t.createdAt)}</td>
-                    <td>{t.lastUsedAt ? date(t.lastUsedAt) : "Never"}</td>
-                    <td className="right">
-                      <button type="button" className="link danger" onClick={() => revoke(t)}>
-                        Revoke
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <ul className="rows">
+              {tokens.map((t) => (
+                <li key={t.id} className="row">
+                  <div className="row-main">
+                    <span className="strong">{t.name}</span>
+                    <span className="muted small">Created {ago(t.createdAt)}</span>
+                  </div>
+                  <div className="row-meta muted small">
+                    {t.lastUsedAt ? `Last used ${ago(t.lastUsedAt)}` : "Never used"}
+                  </div>
+                  <div className="row-actions">
+                    <button type="button" className="button small danger" onClick={() => revoke(t)}>
+                      Revoke
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )
         }
       </Loaded>

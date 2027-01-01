@@ -13,3 +13,6 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - Dashboard for projects, deployments and access tokens
 - `virga` CLI: `login`, `logout`, `whoami`, `deploy`, `projects`
 - Website and documentation
+- Promote any ready deployment to production, from the dashboard, the API or `virga promote`; this is also how to roll back
+- `virga deployments` lists a project's deployments
+- Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

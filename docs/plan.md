@@ -55,4 +55,6 @@
 - Static deployments are served from R2 through the router rather than as one Worker per deployment. Per-deployment Workers arrive with builds and server code in phases 2 and 3.
 - Not created yet: `apps/builder`, `packages/adapters` (phases 2 and 3).
 - Not yet exercised: installing into a live Cloudflare account, the "Deploy to Cloudflare" button (needs the public repository URL), and GitHub sign-in against the real GitHub.
+- Done early from phase 2: promote and rollback.
+- Domain: the website is `virga.run`. For Virga Cloud, customer deployments should live on a separate registrable domain from the dashboard (and that domain should be submitted to the Public Suffix List), so that customer sites cannot set or read cookies for the dashboard or for each other.
 - Open question before accepting outside contributions: a contributor licence agreement, so the AGPL core and the private cloud code can keep being combined.

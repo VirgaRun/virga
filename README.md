@@ -1,8 +1,14 @@
+<p align="center">
+  <img src="apps/web/public/favicon.svg" width="96" height="96" alt="Virga logo" />
+</p>
+
 # Virga
 
 **An open-source deployment platform that runs on your own Cloudflare account.**
 
 Deploy a site from the command line, get a preview URL for every deploy and a production URL per project, and manage it all from a dashboard. Virga is a single Cloudflare Worker that you own, billed at Cloudflare's prices.
+
+[Website](https://virga.run) · [Docs](https://virga.run/docs/) · [Roadmap](docs/plan.md)
 
 [![CI](https://github.com/VirgaRun/virga/actions/workflows/ci.yml/badge.svg)](https://github.com/VirgaRun/virga/actions/workflows/ci.yml)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
@@ -17,6 +23,7 @@ Deploy a site from the command line, get a preview URL for every deploy and a pr
 - **Deploy from the CLI.** `virga deploy` uploads a folder of static files and prints its URL.
 - **Preview and production URLs.** Every deployment keeps a permanent address. `--prod` points the project's production address at the new one.
 - **Fast repeat deploys.** Files are stored by content hash, so only what changed is uploaded.
+- **Instant rollback.** Promote any earlier deployment back to production; no files are re-uploaded.
 - **Dashboard.** Projects, deployments and access tokens, with GitHub sign-in.
 - **Yours.** One Worker with D1, KV and R2, all inside your own Cloudflare account.
 

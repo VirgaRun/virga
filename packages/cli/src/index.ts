@@ -6,6 +6,7 @@ import { type ProjectConfig, parseProjectConfig, slugifyProjectName, validatePro
 import { Client, type DeploymentInfo } from "./client";
 import { CliError, clearCredentials, loadCredentials, normalizeApiUrl, saveCredentials } from "./credentials";
 import { collectFiles } from "./files";
+import { deploymentIdFrom } from "./ids";
 
 const HELP = `virga - deploy to your Virga server
 
@@ -16,6 +17,10 @@ Usage
   virga deploy [dir] [--project <name>] [--prod]
                                               Deploy a directory of static files
   virga projects                              List projects
+  virga deployments [--project <name>]        List a project's deployments
+  virga promote <deployment>                  Make a deployment the production one.
+                                              Takes a deployment id or URL; use it
+                                              to roll back to an earlier deployment
 
 Deploy reads virga.json in the current directory:
   { "name": "my-site", "outputDirectory": "dist" }
@@ -56,6 +61,10 @@ async function main(): Promise<void> {
       return whoami();
     case "projects":
       return listProjects();
+    case "deployments":
+      return listDeployments(values.project);
+    case "promote":
+      return promote(rest[0]);
     case "deploy":
       return deploy(rest[0], values.project, values.prod ?? false);
     default:
@@ -99,6 +108,31 @@ async function listProjects(): Promise<void> {
   );
   if (projects.length === 0) return log("No projects yet. Run `virga deploy` in a site's directory.");
   for (const p of projects) process.stdout.write(`${p.name}\t${p.productionUrl ?? "(no production deployment)"}\n`);
+}
+
+async function listDeployments(projectArg: string | undefined): Promise<void> {
+  const project = projectArg ?? (await readProjectConfig()).name ?? slugifyProjectName(basename(process.cwd()));
+  const client = new Client(await loadCredentials());
+  const { deployments } = await client.request<{ deployments: DeploymentInfo[] }>(
+    "GET",
+    `/v1/projects/${encodeURIComponent(project)}`,
+  );
+  if (deployments.length === 0) return log(`Project "${project}" has no deployments.`);
+  for (const d of deployments) {
+    const when = new Date(d.createdAt).toISOString().replace("T", " ").slice(0, 16);
+    const state = d.current ? "current" : d.status === "ready" ? d.target : d.status;
+    process.stdout.write(`${d.id}\t${state}\t${when}\t${d.url}\n`);
+  }
+}
+
+async function promote(arg: string | undefined): Promise<void> {
+  const id = arg ? deploymentIdFrom(arg) : null;
+  if (!id) throw new CliError("Give a deployment id or URL: virga promote <deployment>. See `virga deployments`.");
+  const client = new Client(await loadCredentials());
+  const { deployment } = await client.request<{ deployment: DeploymentInfo }>("POST", `/v1/deployments/${id}/promote`);
+  log(`Production for "${deployment.project}" now serves ${deployment.url}`);
+  log("Visitors see the change within about a minute.");
+  process.stdout.write(`${deployment.productionUrl ?? deployment.url}\n`);
 }
 
 async function readProjectConfig(): Promise<ProjectConfig> {

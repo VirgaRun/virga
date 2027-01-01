@@ -30,5 +30,6 @@
     "url": "git+https://github.com/VirgaRun/virga.git",
     "directory": "packages/cli"
   },
-  "bugs": "https://github.com/VirgaRun/virga/issues"
+  "bugs": "https://github.com/VirgaRun/virga/issues",
+  "homepage": "https://virga.run"
 }

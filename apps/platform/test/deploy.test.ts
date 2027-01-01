@@ -171,6 +171,42 @@ describe("deploying a static site", () => {
     expect(listed.deployments).toHaveLength(2);
   });
 
+  it("promotes an earlier deployment to production, which is how rollback works", async () => {
+    const v3 = await deploySite("site", "production", { ...SITE, "/index.html": "<h1>v3</h1>" });
+    expect(await (await call(`https://site.${DOMAIN}/`, { token: "" })).text()).toBe("<h1>v3</h1>");
+
+    const before = (await (await api("/v1/projects/site")).json()) as {
+      deployments: { id: string; current: boolean; target: string }[];
+    };
+    expect(before.deployments.filter((d) => d.current).map((d) => d.id)).toEqual([v3.deployment.id]);
+    const preview = before.deployments.find((d) => d.target === "preview")!;
+
+    const promoted = await api(`/v1/deployments/${preview.id}/promote`, { method: "POST" });
+    expect(promoted.status).toBe(200);
+    const body = (await promoted.json()) as { deployment: { current: boolean; productionUrl: string } };
+    expect(body.deployment.current).toBe(true);
+    expect(body.deployment.productionUrl).toBe(`https://site.${DOMAIN}`);
+
+    // Production now serves the first deployment's files, without indexing being blocked.
+    const prod = await call(`https://site.${DOMAIN}/`, { token: "" });
+    expect(await prod.text()).toBe(SITE["/index.html"]);
+    expect(prod.headers.get("x-robots-tag")).toBeNull();
+
+    const after = (await (await api("/v1/projects/site")).json()) as {
+      deployments: { id: string; current: boolean }[];
+    };
+    expect(after.deployments.filter((d) => d.current).map((d) => d.id)).toEqual([preview.id]);
+  });
+
+  it("refuses to promote a deployment that is not ready", async () => {
+    const created = await api(
+      "/v1/deployments",
+      json({ project: "unready", files: [{ path: "/index.html", sha256: sha("not uploaded"), size: 12 }] }),
+    );
+    const { deployment } = (await created.json()) as { deployment: { id: string } };
+    expect((await api(`/v1/deployments/${deployment.id}/promote`, { method: "POST" })).status).toBe(409);
+  });
+
   it("will not finalize before every file is uploaded", async () => {
     const created = await api(
       "/v1/deployments",
@@ -222,6 +258,13 @@ describe("team isolation", () => {
     expect(
       ((await (await api("/v1/projects", { token: otherToken })).json()) as { projects: unknown[] }).projects,
     ).toEqual([]);
+  });
+
+  it("does not let another team promote or read a deployment", async () => {
+    const listed = (await (await api("/v1/projects/site")).json()) as { deployments: { id: string }[] };
+    const id = listed.deployments[0]!.id;
+    expect((await api(`/v1/deployments/${id}/promote`, { method: "POST", token: otherToken })).status).toBe(404);
+    expect((await api(`/v1/deployments/${id}`, { token: otherToken })).status).toBe(404);
   });
 
   it("does not let a team claim a file it never uploaded by knowing its hash", async () => {

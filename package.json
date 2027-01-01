@@ -36,5 +36,6 @@
     "type": "git",
     "url": "git+https://github.com/VirgaRun/virga.git"
   },
-  "bugs": "https://github.com/VirgaRun/virga/issues"
+  "bugs": "https://github.com/VirgaRun/virga/issues",
+  "homepage": "https://virga.run"
 }
