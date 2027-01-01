@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { authRoutes, requireAuth, tokenRoutes } from "./auth";
 import { blobRoutes, deploymentRoutes, projectRoutes } from "./deployments";
 import type { AppEnv } from "./env";
+import { githubRoutes } from "./github";
 import { openapi } from "./openapi";
 import { HttpError } from "./util";
 
@@ -36,10 +37,12 @@ export function createApi() {
     c.json({
       deployDomain: c.env.DEPLOY_DOMAIN?.trim().toLowerCase() || null,
       githubLogin: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
+      githubApp: c.env.GITHUB_APP_SLUG ? { slug: c.env.GITHUB_APP_SLUG } : null,
     }),
   );
 
   app.route("/auth", authRoutes);
+  app.route("/github", githubRoutes);
 
   app.use("/me", requireAuth);
   app.get("/me", async (c) => {

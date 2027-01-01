@@ -18,7 +18,8 @@
     "format": "biome check --write .",
     "check": "pnpm lint && pnpm licenses:check && pnpm typecheck && pnpm test && pnpm build",
     "licenses:check": "node tooling/licenses.mjs",
-    "licenses:write": "node tooling/licenses.mjs --write"
+    "licenses:write": "node tooling/licenses.mjs --write",
+    "github-app:setup": "node tooling/github-app-setup.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

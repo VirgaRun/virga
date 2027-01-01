@@ -5,7 +5,7 @@ title: Self-hosting
 description: Install Virga into your own Cloudflare account, or run it on your laptop.
 ---
 
-> These steps describe an early preview. Running locally is covered by the project's tests; installing into a live Cloudflare account follows the steps below but has had less use, so expect rough edges and please report them.
+> Virga is an early preview. Deploying the Worker, its storage, a dashboard hostname, and serving a site have been run on a live Cloudflare account. The wildcard route in step 3 has not yet, so check it carefully and please report anything that differs.
 
 ## Try it on your laptop
 
@@ -41,22 +41,35 @@ This builds the dashboard, deploys a Worker named `virga`, creates its D1 databa
 
 Each of these is stored with `pnpm exec wrangler secret put <NAME>`:
 
-| Name                                       | Value                                                                                                                               |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `DEPLOY_DOMAIN`                            | The domain your sites live under, for example `example.com`                                                                         |
-| `CONTROL_HOST`                             | The hostname of the dashboard, for example `virga.example.com`                                                                      |
-| `VIRGA_BOOTSTRAP_TOKEN`                    | A long random string. It is an owner-level access token, so treat it like a password                                                |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. A GitHub OAuth app, for signing in to the dashboard. Its callback URL is `https://<CONTROL_HOST>/v1/auth/github/callback` |
-| `ALLOW_SIGNUPS`                            | Optional. `true` lets any GitHub user sign up and get their own team. Otherwise only the first person to sign in gets access        |
+| Name                    | Value                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `DEPLOY_DOMAIN`         | The domain your sites live under, for example `example.com`                                                                  |
+| `CONTROL_HOST`          | The hostname of the dashboard, for example `virga.example.com`                                                               |
+| `VIRGA_BOOTSTRAP_TOKEN` | A long random string. It is an owner-level access token, so treat it like a password                                         |
+| `ALLOW_SIGNUPS`         | Optional. `true` lets any GitHub user sign up and get their own team. Otherwise only the first person to sign in gets access |
 
-### 3. Route your domain to it
+### 3. Give it hostnames
 
-In the Cloudflare dashboard, for the zone of your deploy domain:
+**The dashboard.** Attach the hostname you chose as `CONTROL_HOST`:
+
+```sh
+pnpm exec wrangler deploy --domain virga.example.com
+```
+
+Cloudflare creates the DNS record and the certificate. The hostname stays attached on later deploys.
+
+**Your sites.** Every deployment gets its own hostname under the deploy domain, so the whole domain has to reach Virga. In the Cloudflare dashboard, for the zone of your deploy domain:
 
 1. Add a proxied wildcard DNS record: type `AAAA`, name `*`, content `100::`.
 2. Add a Worker route `*.example.com/*` pointing at the `virga` Worker.
 
+That route takes over every proxied subdomain of the zone that has no more specific route of its own. Use a domain that exists only for deployments, or check what else is on the zone first.
+
 Cloudflare's free Universal SSL certificate covers `*.example.com`. A deeper wildcard such as `*.apps.example.com` needs an Advanced Certificate.
+
+If you cannot use a wildcard yet, you can attach individual hostnames instead, for example `--domain my-site.example.com`. Production addresses then work one by one; per-deployment preview addresses do not.
+
+The Worker is also reachable at its `workers.dev` address. Set `"workers_dev": false` in `apps/platform/wrangler.jsonc` if you do not want that.
 
 ### 4. Deploy something
 
@@ -64,6 +77,20 @@ Cloudflare's free Universal SSL certificate covers `*.example.com`. A deeper wil
 virga login --api https://virga.example.com
 virga deploy ./dist --project my-site --prod
 ```
+
+## Connect GitHub
+
+Signing in to the dashboard with GitHub, and the coming Git integration, use a GitHub App that belongs to you. One command creates it with the right settings and stores its credentials on your Worker:
+
+```sh
+pnpm github-app:setup --control https://virga.example.com --org your-org
+```
+
+Leave out `--org` to create it under your personal account. A page opens in your browser and sends you to GitHub, where you review the app and press **Create GitHub App**. The credentials go straight from GitHub to your Worker's secrets; they are not shown or saved anywhere else.
+
+Then sign in to your dashboard straight away. **The first person to sign in with GitHub becomes the owner**, and after that sign-ups are closed unless you set `ALLOW_SIGNUPS`.
+
+The app asks for read access to code, and write access to pull requests, deployments and commit statuses. Today Virga uses it for sign-in and accepts its webhooks; deploying on push is on the [roadmap](/docs/roadmap/).
 
 ## Updating
 

@@ -10,9 +10,17 @@ export interface ApiEnv {
   CONTROL_HOST?: string;
   /** Secret. A bearer token with owner rights on the default team, for first-run setup and CI. */
   VIRGA_BOOTSTRAP_TOKEN?: string;
+  /** OAuth client of the GitHub App (or of a plain OAuth app), for dashboard sign-in. */
   GITHUB_CLIENT_ID?: string;
   /** Secret. */
   GITHUB_CLIENT_SECRET?: string;
+  /** The GitHub App, set up with `pnpm github-app:setup`. */
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_SLUG?: string;
+  /** Secret. PEM private key of the GitHub App. */
+  GITHUB_APP_PRIVATE_KEY?: string;
+  /** Secret. Verifies that webhook deliveries come from GitHub. */
+  GITHUB_WEBHOOK_SECRET?: string;
   /** "true" lets any GitHub user sign up and get a team of their own. */
   ALLOW_SIGNUPS?: string;
 }

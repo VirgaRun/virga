@@ -18,4 +18,6 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - `GET /v1/openapi.json`: an OpenAPI 3.1 description of the API, tested against the real routes
 - Decision records, a Cloudflare limits reference, and a guide for installing with an AI agent
 - DCO sign-off and dependency licence checks in CI, and `THIRD_PARTY_NOTICES.md`
+- `pnpm github-app:setup` creates the GitHub App for an install and stores its credentials as Worker secrets
+- `POST /v1/github/webhook`, which verifies GitHub's signature; events are acknowledged but not acted on yet
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview
