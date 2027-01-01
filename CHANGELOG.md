@@ -15,4 +15,7 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - Website and documentation
 - Promote any ready deployment to production, from the dashboard, the API or `virga promote`; this is also how to roll back
 - `virga deployments` lists a project's deployments
+- `GET /v1/openapi.json`: an OpenAPI 3.1 description of the API, tested against the real routes
+- Decision records, a Cloudflare limits reference, and a guide for installing with an AI agent
+- DCO sign-off and dependency licence checks in CI, and `THIRD_PARTY_NOTICES.md`
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

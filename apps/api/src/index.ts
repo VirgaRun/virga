@@ -4,9 +4,11 @@ import { Hono } from "hono";
 import { authRoutes, requireAuth, tokenRoutes } from "./auth";
 import { blobRoutes, deploymentRoutes, projectRoutes } from "./deployments";
 import type { AppEnv } from "./env";
+import { openapi } from "./openapi";
 import { HttpError } from "./util";
 
 export type { ApiEnv } from "./env";
+export { openapi } from "./openapi";
 
 /** The control-plane API. Everything lives under /v1. */
 export function createApi() {
@@ -25,6 +27,9 @@ export function createApi() {
     return c.json({ error: { message: "Internal error." } }, 500);
   });
   app.notFound((c) => c.json({ error: { message: "Not found." } }, 404));
+
+  // Public: the machine-readable description of this API.
+  app.get("/openapi.json", (c) => c.json(openapi));
 
   // Public: lets the dashboard and CLI learn how this server is set up.
   app.get("/meta", (c) =>

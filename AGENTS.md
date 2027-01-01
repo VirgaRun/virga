@@ -61,6 +61,12 @@ These are security and correctness invariants. Changing one needs a deliberate d
 
 ## Conventions
 
+- Decisions are recorded in `docs/architecture/decisions`. Read the relevant ones before changing routing, storage, hostnames or licensing; a change that contradicts one needs a new record.
+- The API contract is `apps/api/src/openapi.ts`. Add, change or remove a route and its description together; a test fails otherwise.
+- Platform limits the code relies on are listed in `docs/architecture/cloudflare-limits.md`. Add to it when you learn one.
+- Commits are signed off (`git commit -s`); CI checks this on pull requests.
+- After adding or removing a dependency run `pnpm licenses:write`.
+
 - TypeScript everywhere, strict mode, ES modules. Workspace packages export their TypeScript source directly; bundlers (wrangler, Vite, esbuild) compile it.
 - Validation that both the CLI and API need belongs in `packages/config`.
 - API errors are thrown as `HttpError` and rendered as `{ "error": { "message": "..." } }`. Messages are written for the person using the CLI.

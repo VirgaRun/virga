@@ -47,7 +47,17 @@ Run `pnpm check` before you push. CI runs the same steps.
 
 ## Licence of contributions
 
-Virga is licensed under [AGPL-3.0](LICENSE). By contributing, you agree that your contribution is licensed under the same terms. The project may ask contributors to sign a contributor licence agreement in future; if that happens it will be announced here before it applies.
+Virga is licensed under [AGPL-3.0](LICENSE). Your contribution is licensed under the same terms.
+
+Contributions are accepted under the [Developer Certificate of Origin](https://developercertificate.org/) (DCO). It is a short statement that you wrote the change, or otherwise have the right to submit it under the project's licence. You agree to it by adding a sign-off line to every commit:
+
+```sh
+git commit -s
+```
+
+That appends `Signed-off-by: Your Name <you@example.com>` using your Git identity. CI checks every commit in a pull request for it. If you forgot, `git commit --amend -s` fixes the last commit and `git rebase --signoff main` fixes a whole branch.
+
+New dependencies must have a licence compatible with AGPL-3.0. `pnpm licenses:check` checks this, and `pnpm licenses:write` refreshes [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) after you add or remove one.
 
 ## Conduct
 

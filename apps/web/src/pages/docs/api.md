@@ -7,6 +7,8 @@ description: The endpoints the CLI and dashboard use, for scripts and integratio
 
 The CLI and the dashboard use this API, and you can too. It lives under `/v1` on your control hostname.
 
+A machine-readable OpenAPI 3.1 description is served by every Virga server at `/v1/openapi.json`. It is tested against the server's real routes, so it is always complete.
+
 > The API is not stable yet. It may change without notice until Virga reaches 1.0.
 
 ## Authentication

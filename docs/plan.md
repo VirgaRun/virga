@@ -37,6 +37,46 @@
 - Some Vercel features have no clean Cloudflare equivalent (long-running Node functions with full Node APIs, Fluid compute, some Next.js internals); these get documented gaps rather than fake parity.
 - Cheaper pricing works because Workers bill on CPU time and egress is free; the cloud plan passes that through with a thin margin.
 
+## Cross-cutting work
+
+Work that is not a feature of one phase but has to be in place by the end, with the phase each lands in.
+
+Sign-in and access
+
+- Email sign-in codes and Google sign-in, next to GitHub (phase 2).
+- OpenID Connect single sign-on, so a team can use its own identity provider (phase 5; in the open-source core, not cloud-only).
+- Optional Cloudflare Access lock on the dashboard and API: only the team's enrolled devices get in, with a setup guide; the CLI and CI keep working through tokens (phase 4).
+- First-run setup in the browser with a one-time setup code, replacing the bootstrap token for one-click installs (phase 2).
+
+AI agents
+
+- MCP server on the control host: list projects, deploy, promote, read logs (phase 3).
+- Agent plugin and skills in the repository: `virga-deploy`, `virga-self-host`, `virga-api` (phase 3).
+- "Set up with an AI agent" guide: a page an agent can follow to install Virga end to end (done).
+- Webhooks and scoped API keys for deployment events (phase 4).
+
+Engineering practice
+
+- Architecture decision records in `docs/architecture/decisions` (done, ongoing).
+- OpenAPI document as the API contract, tested against the routes (done); a generated client (phase 2).
+- A Cloudflare limits document (done, ongoing).
+- Preview workflow in CI: deploy to a real Cloudflare account, verify, tear down (phase 2).
+- End-to-end tests, accessibility tests, and a design system document (phases 2 to 3).
+- A written security review at the end of each phase, and a known-issues page.
+- Licensing: DCO sign-off, third-party notices, a licence check in CI (done).
+- Release notes for every version, from the first tagged release.
+
+Operations docs
+
+- Backup and restore, monitoring and health checks, abuse limits, upgrading (phase 4).
+
+Website and cloud
+
+- Pages: features, pricing, compare, security, integrations, about, support (phase 6; compare and security earlier).
+- The website in several languages, with a sitemap (phase 6).
+- Usage analytics on the website only, asked first in the UK, EEA and Switzerland; never in the dashboard and never on customers' deployments (phase 6).
+- Legal set: privacy policy, terms, data processing agreement, subprocessors, records of processing (phase 6, before taking any cloud customer).
+
 ## Decided
 
 - Licence: AGPL-3.0 for the public repo.
@@ -57,4 +97,4 @@
 - Not yet exercised: installing into a live Cloudflare account, the "Deploy to Cloudflare" button (needs the public repository URL), and GitHub sign-in against the real GitHub.
 - Done early from phase 2: promote and rollback.
 - Domain: the website is `virga.run`. For Virga Cloud, customer deployments should live on a separate registrable domain from the dashboard (and that domain should be submitted to the Public Suffix List), so that customer sites cannot set or read cookies for the dashboard or for each other.
-- Open question before accepting outside contributions: a contributor licence agreement, so the AGPL core and the private cloud code can keep being combined.
+- Contributions are accepted under the DCO; see decision record 0006 for what that means for the private cloud code.

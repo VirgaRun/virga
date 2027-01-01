@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!packages/db/migrations", "!pnpm-lock.yaml", "!**/*.astro"]
+    "includes": ["**", "!packages/db/migrations", "!pnpm-lock.yaml", "!**/*.astro", "!THIRD_PARTY_NOTICES.md"]
   },
   "formatter": {
     "enabled": true,

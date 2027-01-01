@@ -16,7 +16,9 @@
     "db:migrate:local": "pnpm --filter @virga/platform migrate:local",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "check": "pnpm lint && pnpm licenses:check && pnpm typecheck && pnpm test && pnpm build",
+    "licenses:check": "node tooling/licenses.mjs",
+    "licenses:write": "node tooling/licenses.mjs --write"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
