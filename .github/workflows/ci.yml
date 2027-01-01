@@ -36,6 +36,9 @@ jobs:
       - name: Lint and format
         run: pnpm lint
 
+      - name: Licences of dependencies
+        run: pnpm licenses:check
+
       - name: Typecheck
         run: pnpm typecheck
 

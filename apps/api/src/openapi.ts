@@ -1,0 +1,404 @@
+/**
+ * The OpenAPI description of the HTTP API, served at `GET /v1/openapi.json`.
+ *
+ * This is the contract. A test (`apps/platform/test/openapi.test.ts`) fails
+ * when a route exists without an entry here, or the other way round, so the
+ * two cannot drift apart. Change them together.
+ */
+
+const json = (schema: object, description = "OK") => ({
+  description,
+  content: { "application/json": { schema } },
+});
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
+const error = (description: string) => json(ref("Error"), description);
+
+const idParam = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+} as const;
+
+const unauthorized = { "401": error("Missing or invalid token.") };
+
+export const openapi = {
+  openapi: "3.1.0",
+  info: {
+    title: "Virga API",
+    version: "0.1.0",
+    description:
+      "The control-plane API used by the Virga CLI and dashboard. It is not stable yet and may change without notice before 1.0.",
+    license: { name: "AGPL-3.0-only", identifier: "AGPL-3.0-only" },
+  },
+  servers: [{ url: "/", description: "This Virga server" }],
+  security: [{ bearer: [] }],
+  tags: [{ name: "Server" }, { name: "Sign-in" }, { name: "Projects" }, { name: "Deployments" }, { name: "Tokens" }],
+  paths: {
+    "/v1/openapi.json": {
+      get: {
+        tags: ["Server"],
+        summary: "This document",
+        security: [],
+        responses: { "200": json({ type: "object" }) },
+      },
+    },
+    "/v1/meta": {
+      get: {
+        tags: ["Server"],
+        summary: "How this server is set up",
+        security: [],
+        responses: { "200": json(ref("Meta")) },
+      },
+    },
+    "/v1/me": {
+      get: {
+        tags: ["Server"],
+        summary: "Who the caller is",
+        responses: { "200": json(ref("Me")), ...unauthorized },
+      },
+    },
+    "/v1/auth/github": {
+      get: {
+        tags: ["Sign-in"],
+        summary: "Start GitHub sign-in (browser redirect)",
+        security: [],
+        responses: {
+          "302": { description: "Redirect to GitHub." },
+          "501": error("GitHub sign-in is not configured."),
+        },
+      },
+    },
+    "/v1/auth/github/callback": {
+      get: {
+        tags: ["Sign-in"],
+        summary: "Finish GitHub sign-in and set the session cookie",
+        security: [],
+        parameters: [
+          { name: "code", in: "query", required: true, schema: { type: "string" } },
+          { name: "state", in: "query", required: true, schema: { type: "string" } },
+        ],
+        responses: {
+          "302": { description: "Signed in; redirect to the dashboard." },
+          "400": error("The sign-in could not be verified."),
+          "403": error("Sign-ups are closed on this server."),
+          "502": error("GitHub refused the sign-in."),
+        },
+      },
+    },
+    "/v1/auth/logout": {
+      post: {
+        tags: ["Sign-in"],
+        summary: "End the browser session",
+        security: [],
+        responses: { "200": json(ref("Ok")) },
+      },
+    },
+    "/v1/projects": {
+      get: {
+        tags: ["Projects"],
+        summary: "List the team's projects",
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["projects"],
+            properties: { projects: { type: "array", items: ref("Project") } },
+          }),
+          ...unauthorized,
+        },
+      },
+    },
+    "/v1/projects/{name}": {
+      get: {
+        tags: ["Projects"],
+        summary: "One project and its 50 most recent deployments",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["project", "deployments"],
+            properties: {
+              project: ref("Project"),
+              deployments: { type: "array", items: ref("Deployment") },
+            },
+          }),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+        },
+      },
+    },
+    "/v1/deployments": {
+      post: {
+        tags: ["Deployments"],
+        summary: "Step 1: declare a deployment's files",
+        description:
+          "Creates the project on first use. The answer lists the hashes that still have to be uploaded with PUT /v1/blobs/{sha256}.",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: ref("NewDeployment") } },
+        },
+        responses: {
+          "201": json(
+            {
+              type: "object",
+              required: ["deployment", "missing"],
+              properties: {
+                deployment: ref("Deployment"),
+                missing: { type: "array", items: { type: "string" }, description: "Hashes not uploaded yet." },
+              },
+            },
+            "Created",
+          ),
+          "400": error("A bad project name, target or file list."),
+          ...unauthorized,
+          "409": error("The project name is taken, or the server has no deploy domain."),
+        },
+      },
+    },
+    "/v1/blobs/{sha256}": {
+      put: {
+        tags: ["Deployments"],
+        summary: "Step 2: upload one file, addressed by its SHA-256",
+        parameters: [
+          {
+            name: "sha256",
+            in: "path",
+            required: true,
+            schema: { type: "string", pattern: "^[0-9a-f]{64}$" },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+        },
+        responses: {
+          "201": json(ref("Ok"), "Stored"),
+          "400": error("The bytes do not match the hash."),
+          ...unauthorized,
+          "411": error("Content-Length is required."),
+          "413": error("Larger than 25 MB."),
+        },
+      },
+    },
+    "/v1/deployments/{id}/finalize": {
+      post: {
+        tags: ["Deployments"],
+        summary: "Step 3: make the deployment reachable",
+        parameters: [idParam],
+        responses: {
+          "200": json(ref("DeploymentResult")),
+          ...unauthorized,
+          "404": error("No such deployment in this team."),
+          "409": error("Some files have not been uploaded yet."),
+        },
+      },
+    },
+    "/v1/deployments/{id}/promote": {
+      post: {
+        tags: ["Deployments"],
+        summary: "Point production at this deployment",
+        description: "Promotes a preview, or rolls back to an earlier deployment. No files move.",
+        parameters: [idParam],
+        responses: {
+          "200": json(ref("DeploymentResult")),
+          ...unauthorized,
+          "404": error("No such deployment in this team."),
+          "409": error("The deployment is not ready."),
+        },
+      },
+    },
+    "/v1/deployments/{id}": {
+      get: {
+        tags: ["Deployments"],
+        summary: "One deployment",
+        parameters: [idParam],
+        responses: {
+          "200": json(ref("DeploymentResult")),
+          ...unauthorized,
+          "404": error("No such deployment in this team."),
+        },
+      },
+    },
+    "/v1/tokens": {
+      get: {
+        tags: ["Tokens"],
+        summary: "List the team's access tokens (never their values)",
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["tokens"],
+            properties: { tokens: { type: "array", items: ref("Token") } },
+          }),
+          ...unauthorized,
+        },
+      },
+      post: {
+        tags: ["Tokens"],
+        summary: "Create an access token",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["name"],
+                properties: { name: { type: "string", minLength: 1, maxLength: 80 } },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": json(
+            {
+              allOf: [
+                ref("Token"),
+                {
+                  type: "object",
+                  required: ["token"],
+                  properties: { token: { type: "string", description: "Shown once. Store it now." } },
+                },
+              ],
+            },
+            "Created",
+          ),
+          "400": error("The name is missing or too long."),
+          ...unauthorized,
+        },
+      },
+    },
+    "/v1/tokens/{id}": {
+      delete: {
+        tags: ["Tokens"],
+        summary: "Revoke an access token",
+        parameters: [idParam],
+        responses: { "200": json(ref("Ok")), ...unauthorized, "404": error("No such token in this team.") },
+      },
+    },
+  },
+  components: {
+    securitySchemes: {
+      bearer: {
+        type: "http",
+        scheme: "bearer",
+        description: "An access token (`vrg_...`) or the server's bootstrap token.",
+      },
+    },
+    schemas: {
+      Ok: { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } },
+      Error: {
+        type: "object",
+        required: ["error"],
+        properties: {
+          error: {
+            type: "object",
+            required: ["message"],
+            properties: { message: { type: "string", description: "Written for the person using the CLI." } },
+          },
+        },
+      },
+      Meta: {
+        type: "object",
+        required: ["deployDomain", "githubLogin"],
+        properties: {
+          deployDomain: { type: ["string", "null"] },
+          githubLogin: { type: "boolean" },
+        },
+      },
+      Me: {
+        type: "object",
+        required: ["via", "team", "user"],
+        properties: {
+          via: { enum: ["bootstrap", "token", "session"] },
+          team: {
+            type: ["object", "null"],
+            properties: { id: { type: "string" }, slug: { type: "string" }, name: { type: "string" } },
+          },
+          user: {
+            type: ["object", "null"],
+            properties: {
+              id: { type: "string" },
+              login: { type: "string" },
+              name: { type: ["string", "null"] },
+              avatarUrl: { type: ["string", "null"] },
+            },
+          },
+        },
+      },
+      Project: {
+        type: "object",
+        required: ["id", "name", "createdAt", "productionUrl"],
+        properties: {
+          id: { type: "string" },
+          name: { type: "string" },
+          createdAt: { type: "integer", description: "Unix milliseconds." },
+          productionUrl: { type: ["string", "null"] },
+          productionDeploymentId: { type: ["string", "null"] },
+        },
+      },
+      ManifestFile: {
+        type: "object",
+        required: ["path", "sha256", "size"],
+        properties: {
+          path: { type: "string", description: "URL path of the file, starting with /." },
+          sha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
+          size: { type: "integer", minimum: 0, maximum: 26214400 },
+        },
+      },
+      NewDeployment: {
+        type: "object",
+        required: ["project", "files"],
+        properties: {
+          project: { type: "string", description: "Lowercase letters, digits and single hyphens; at most 40." },
+          target: { enum: ["preview", "production"], default: "preview" },
+          files: { type: "array", minItems: 1, maxItems: 20000, items: ref("ManifestFile") },
+        },
+      },
+      Deployment: {
+        type: "object",
+        required: [
+          "id",
+          "project",
+          "target",
+          "status",
+          "url",
+          "current",
+          "productionUrl",
+          "fileCount",
+          "totalSize",
+          "createdAt",
+          "readyAt",
+        ],
+        properties: {
+          id: { type: "string" },
+          project: { type: "string" },
+          target: { enum: ["preview", "production"] },
+          status: { enum: ["uploading", "ready", "failed"] },
+          url: { type: "string", description: "The deployment's own permanent address." },
+          current: { type: "boolean", description: "True for the deployment production serves now." },
+          productionUrl: { type: ["string", "null"] },
+          fileCount: { type: "integer" },
+          totalSize: { type: "integer" },
+          createdAt: { type: "integer" },
+          readyAt: { type: ["integer", "null"] },
+        },
+      },
+      DeploymentResult: {
+        type: "object",
+        required: ["deployment"],
+        properties: { deployment: ref("Deployment") },
+      },
+      Token: {
+        type: "object",
+        required: ["id", "name", "createdAt"],
+        properties: {
+          id: { type: "string" },
+          name: { type: "string" },
+          createdAt: { type: "integer" },
+          lastUsedAt: { type: ["integer", "null"] },
+        },
+      },
+    },
+  },
+} as const;
