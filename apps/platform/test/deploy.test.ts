@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -116,6 +116,40 @@ describe("auth", () => {
     expect((await api("/v1/me", { token })).status).toBe(200);
     expect((await api(`/v1/tokens/${id}`, { method: "DELETE" })).status).toBe(200);
     expect((await api("/v1/me", { token })).status).toBe(401);
+  });
+});
+
+describe("GitHub webhook", () => {
+  const secret = "test-webhook-secret";
+  const sign = (body: string, key = secret) => `sha256=${createHmac("sha256", key).update(body).digest("hex")}`;
+  const deliver = (body: string, signature: string | undefined, event = "ping", withSecret = true) =>
+    worker.fetch(
+      new Request(`${CONTROL}/v1/github/webhook`, {
+        method: "POST",
+        body,
+        headers: { "x-github-event": event, ...(signature ? { "x-hub-signature-256": signature } : {}) },
+      }),
+      withSecret ? { ...env, GITHUB_WEBHOOK_SECRET: secret } : env,
+      ctx,
+    );
+
+  it("accepts a correctly signed delivery", async () => {
+    const body = JSON.stringify({ zen: "Keep it logically awesome." });
+    expect((await deliver(body, sign(body))).status).toBe(200);
+    expect((await deliver(body, sign(body), "push")).status).toBe(202);
+  });
+
+  it("rejects a missing, malformed or wrong signature", async () => {
+    const body = JSON.stringify({ zen: "x" });
+    expect((await deliver(body, undefined)).status).toBe(401);
+    expect((await deliver(body, "sha256=nothex")).status).toBe(401);
+    expect((await deliver(body, sign(body, "another-secret"))).status).toBe(401);
+    expect((await deliver(`${body} `, sign(body))).status).toBe(401);
+  });
+
+  it("answers 501 when no app is configured", async () => {
+    const body = "{}";
+    expect((await deliver(body, sign(body), "ping", false)).status).toBe(501);
   });
 });
 

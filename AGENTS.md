@@ -32,6 +32,7 @@ Run from the repository root. Node 22.23+ and pnpm are required.
 - `pnpm build`
 - `pnpm lint` / `pnpm format` — Biome lint and formatting; `format` applies fixes.
 - `pnpm check` — lint, typecheck, test and build: exactly what CI runs. Run it before finishing any change.
+- `pnpm github-app:setup --control <url> [--org <org>]` — create the GitHub App for an install and store its credentials as Worker secrets.
 - `pnpm db:generate` — regenerate SQL migrations after changing `packages/db/src/schema.ts`.
 
 To try a deploy locally: `VIRGA_API_URL=http://localhost:8787 VIRGA_TOKEN=<bootstrap token> node packages/cli/dist/virga.js deploy apps/web/dist --project demo`.
@@ -81,6 +82,8 @@ These are security and correctness invariants. Changing one needs a deliberate d
 - Cloud-only concerns (billing, plans, quotas, abuse detection) do not belong here. If the core needs a seam for them, add a neutral extension point here and implement it in the private repository.
 - The website (`apps/web`) must describe only what exists, and label the rest as planned.
 
-## Not yet verified
+## Verified on live Cloudflare, and not
 
-The install path into a live Cloudflare account (`pnpm run deploy` in `apps/platform`, resource auto-provisioning, wildcard routes) and GitHub sign-in against the real GitHub have not been exercised. Treat the first real deploy as a test and update `apps/web/src/pages/docs/self-hosting.md` with what you learn.
+Run on a real account: `wrangler deploy` creating the D1 database, KV namespace and R2 bucket; remote migrations; secrets; a custom domain for the dashboard; the API and dashboard answering on it.
+
+Not yet exercised: the wildcard route for deployment hostnames, GitHub sign-in end to end, and the "Deploy to Cloudflare" button. Treat the first use of each as a test and update `apps/web/src/pages/docs/self-hosting.md` with what you learn.

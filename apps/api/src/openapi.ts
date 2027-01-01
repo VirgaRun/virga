@@ -88,6 +88,21 @@ export const openapi = {
         },
       },
     },
+    "/v1/github/webhook": {
+      post: {
+        tags: ["Sign-in"],
+        summary: "Receive a GitHub App webhook delivery",
+        description:
+          "Called by GitHub, not by you. Authenticated by the X-Hub-Signature-256 header, which is checked against the app's webhook secret.",
+        security: [],
+        responses: {
+          "200": json(ref("Ok"), "A ping was received."),
+          "202": json(ref("Ok"), "The event was accepted; nothing acts on it yet."),
+          "401": error("The signature is not valid."),
+          "501": error("No GitHub App is configured."),
+        },
+      },
+    },
     "/v1/auth/logout": {
       post: {
         tags: ["Sign-in"],
@@ -304,6 +319,10 @@ export const openapi = {
         properties: {
           deployDomain: { type: ["string", "null"] },
           githubLogin: { type: "boolean" },
+          githubApp: {
+            type: ["object", "null"],
+            properties: { slug: { type: "string" } },
+          },
         },
       },
       Me: {
