@@ -1,29 +1,42 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { type ProjectConfig, parseProjectConfig, slugifyProjectName, validateProjectName } from "@virga/config";
+import { slugifyProjectName, validateProjectName } from "@virga/config";
 import { Client, type DeploymentInfo } from "./client";
 import { CliError, clearCredentials, loadCredentials, normalizeApiUrl, saveCredentials } from "./credentials";
 import { collectFiles } from "./files";
 import { deploymentIdFrom } from "./ids";
+import { resolveProject } from "./project";
 
 const HELP = `virga - deploy to your Virga server
 
 Usage
+  virga [dir] [--prod]                        Deploy (same as "virga deploy")
+  virga deploy [dir] [--project <name>] [--prod]
+                                              Deploy a directory of static files
+  virga ls [--project <name>]                 List a project's deployments
+  virga promote <deployment>                  Make a deployment the production one
+                                              (takes a deployment id or URL)
+  virga rollback [deployment]                 Go back to the previous production
+                                              deployment, or to the one given
+  virga projects                              List projects
   virga login --api <url> [--token <token>]   Save a login (asks for the token if not given)
   virga logout                                Forget the saved login
   virga whoami                                Show who the saved login is
-  virga deploy [dir] [--project <name>] [--prod]
-                                              Deploy a directory of static files
-  virga projects                              List projects
-  virga deployments [--project <name>]        List a project's deployments
-  virga promote <deployment>                  Make a deployment the production one.
-                                              Takes a deployment id or URL; use it
-                                              to roll back to an earlier deployment
 
-Deploy reads virga.json in the current directory:
-  { "name": "my-site", "outputDirectory": "dist" }
+Coming from Vercel? The commands above match "vercel", "vercel --prod",
+"vercel ls", "vercel promote" and "vercel rollback".
+
+What gets deployed, first match wins:
+  virga.json         { "name": "my-site", "outputDirectory": "dist" }
+  vercel.json        its "outputDirectory"
+  .vercel/output     the static files from "vercel build"
+  otherwise          the current directory
+
+Options
+  -t, --token <token>                         Use this token for one command
+  -y, --yes                                   Accepted for compatibility; Virga never prompts on deploy
 
 Environment
   VIRGA_API_URL, VIRGA_TOKEN                  Use instead of a saved login (for CI)
@@ -38,17 +51,24 @@ async function main(): Promise<void> {
     options: {
       help: { type: "boolean", short: "h" },
       api: { type: "string" },
-      token: { type: "string" },
+      token: { type: "string", short: "t" },
+      yes: { type: "boolean", short: "y" },
       project: { type: "string" },
       prod: { type: "boolean" },
     },
   });
   const [command, ...rest] = positionals;
 
-  if (values.help || !command || command === "help") {
+  if (values.help || command === "help") {
     process.stdout.write(HELP);
     return;
   }
+  // Like `vercel --token`: a token for this one command.
+  if (values.token && command !== "login") process.env.VIRGA_TOKEN = values.token;
+  const prod = values.prod ?? false;
+
+  // Like `vercel`: no command means deploy this directory.
+  if (!command) return deploy(undefined, values.project, prod);
 
   switch (command) {
     case "login":
@@ -61,14 +81,25 @@ async function main(): Promise<void> {
       return whoami();
     case "projects":
       return listProjects();
+    case "project":
+      if (rest[0] === "ls" || rest[0] === "list") return listProjects();
+      throw new CliError("Only `virga project ls` is available.");
     case "deployments":
+    case "ls":
+    case "list":
       return listDeployments(values.project);
+    case "rollback":
+      return rollback(rest[0], values.project);
     case "promote":
       return promote(rest[0]);
     case "deploy":
-      return deploy(rest[0], values.project, values.prod ?? false);
-    default:
+      return deploy(rest[0], values.project, prod);
+    default: {
+      // Like `vercel <dir>`: a directory in place of a command is deployed.
+      const info = await stat(command).catch(() => null);
+      if (info?.isDirectory()) return deploy(command, values.project, prod);
       throw new CliError(`Unknown command "${command}". Run \`virga --help\`.`);
+    }
   }
 }
 
@@ -111,7 +142,7 @@ async function listProjects(): Promise<void> {
 }
 
 async function listDeployments(projectArg: string | undefined): Promise<void> {
-  const project = projectArg ?? (await readProjectConfig()).name ?? slugifyProjectName(basename(process.cwd()));
+  const project = projectArg ?? (await resolveProject(".")).name ?? slugifyProjectName(basename(process.cwd()));
   const client = new Client(await loadCredentials());
   const { deployments } = await client.request<{ deployments: DeploymentInfo[] }>(
     "GET",
@@ -135,20 +166,28 @@ async function promote(arg: string | undefined): Promise<void> {
   process.stdout.write(`${deployment.productionUrl ?? deployment.url}\n`);
 }
 
-async function readProjectConfig(): Promise<ProjectConfig> {
-  let text: string;
-  try {
-    text = await readFile("virga.json", "utf8");
-  } catch {
-    return {};
+/** Promote the production deployment that was live before the current one. */
+async function rollback(arg: string | undefined, projectArg: string | undefined): Promise<void> {
+  if (arg) return promote(arg);
+  const project = projectArg ?? (await resolveProject(".")).name ?? slugifyProjectName(basename(process.cwd()));
+  const client = new Client(await loadCredentials());
+  const { deployments } = await client.request<{ deployments: DeploymentInfo[] }>(
+    "GET",
+    `/v1/projects/${encodeURIComponent(project)}`,
+  );
+  const current = deployments.findIndex((d) => d.current);
+  if (current === -1) throw new CliError(`Project "${project}" has no production deployment to roll back from.`);
+  // Deployments are listed newest first, so the previous one comes after the current one.
+  const previous = deployments.slice(current + 1).find((d) => d.status === "ready" && d.target === "production");
+  if (!previous) {
+    throw new CliError("There is no earlier production deployment. Pick one from `virga ls` and use `virga promote`.");
   }
-  const parsed = parseProjectConfig(text);
-  if ("error" in parsed) throw new CliError(parsed.error);
-  return parsed.config;
+  return promote(previous.id);
 }
 
 async function deploy(dirArg: string | undefined, projectArg: string | undefined, prod: boolean): Promise<void> {
-  const config = await readProjectConfig();
+  const config = await resolveProject(".");
+  for (const warning of config.warnings) log(`Note: ${warning}`);
   const root = resolve(dirArg ?? config.outputDirectory ?? ".");
   const project = projectArg ?? config.name ?? slugifyProjectName(basename(process.cwd()));
   const nameError = validateProjectName(project);

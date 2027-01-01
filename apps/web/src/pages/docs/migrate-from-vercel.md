@@ -1,0 +1,80 @@
+---
+
+layout: ../../layouts/Docs.astro
+title: Migrate from Vercel
+description: What already works unchanged when you move a project from Vercel to Virga, and what does not yet.
+---
+
+The goal is that a project on Vercel moves to Virga without being rewritten: the same configuration file, the same commands, the same environment variable names. This page is the honest state of that goal. It is updated with every release.
+
+## Moving a static site today
+
+In the project directory, build as you do now, then deploy with Virga:
+
+```sh
+npm run build
+virga --prod
+```
+
+Virga finds what to upload by itself. The first match wins:
+
+1. `virga.json`, if you have added one
+2. `outputDirectory` in your `vercel.json`
+3. `.vercel/output/static`, the result of `vercel build`
+4. the current directory
+
+If your `vercel.json` has settings Virga does not apply yet, the CLI names them before it deploys. It never ignores them silently.
+
+## Commands
+
+| Vercel                             | Virga                  | Status                                                                                   |
+| ---------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
+| `vercel`                           | `virga`                | Works                                                                                    |
+| `vercel --prod`                    | `virga --prod`         | Works                                                                                    |
+| `vercel deploy [dir]`              | `virga deploy [dir]`   | Works                                                                                    |
+| `vercel ls`                        | `virga ls`             | Works                                                                                    |
+| `vercel promote <url>`             | `virga promote <url>`  | Works                                                                                    |
+| `vercel rollback [url]`            | `virga rollback [url]` | Works                                                                                    |
+| `vercel project ls`                | `virga project ls`     | Works                                                                                    |
+| `vercel whoami`, `login`, `logout` | the same               | Works; login uses a token                                                                |
+| `--token`, `-t`, `--yes`, `-y`     | the same               | Works                                                                                    |
+| `vercel deploy --prebuilt`         | `virga`                | Static files only                                                                        |
+| `vercel build`                     |                        | Planned, with builds                                                                     |
+| `vercel dev`                       |                        | Planned                                                                                  |
+| `vercel env`, `vercel pull`        |                        | Planned, with environment variables                                                      |
+| `vercel domains`, `alias`, `certs` |                        | Planned, with custom domains                                                             |
+| `vercel logs`, `inspect`           |                        | Planned                                                                                  |
+| `vercel link`                      |                        | Not needed: the project name comes from `--project`, `virga.json`, or the directory name |
+
+## `vercel.json`
+
+| Setting                                                        | Status                                                                       |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `outputDirectory`                                              | Applied                                                                      |
+| `redirects`, `rewrites`, `headers`                             | Planned next; the CLI warns                                                  |
+| `cleanUrls`, `trailingSlash`                                   | Planned next; the CLI warns. Virga already serves `/about` from `about.html` |
+| `buildCommand`, `installCommand`, `framework`, `ignoreCommand` | Planned, with builds                                                         |
+| `functions`, `crons`, `regions`, `images`                      | Planned, with server-side code                                               |
+
+## The platform
+
+| On Vercel                                                 | On Virga                                        | Status                 |
+| --------------------------------------------------------- | ----------------------------------------------- | ---------------------- |
+| Preview and production deployments                        | The same                                        | Works                  |
+| Instant rollback                                          | `virga rollback`                                | Works                  |
+| Immutable URL per deployment                              | The same                                        | Works                  |
+| Deploy on `git push`, previews on pull requests           | GitHub App                                      | In progress            |
+| Environment variables per environment                     |                                                 | Planned                |
+| Custom domains and certificates                           |                                                 | Planned                |
+| Framework builds: Next.js, Astro, SvelteKit and others    |                                                 | Planned, Next.js first |
+| Serverless and Edge Functions, Middleware                 | Workers                                         | Planned                |
+| Cron Jobs                                                 |                                                 | Planned                |
+| Blob, KV, Postgres, Edge Config                           | R2, KV, D1                                      | Planned                |
+| Image Optimization                                        |                                                 | Planned                |
+| Logs, analytics, speed insights                           |                                                 | Planned                |
+| `VERCEL_URL`, `VERCEL_ENV` and the other system variables | Set under the same names, next to `VIRGA_` ones | Planned, with builds   |
+| Build Output API (`.vercel/output`)                       | Static part read today                          | Functions planned      |
+
+## What will differ
+
+Virga runs on Cloudflare Workers, not on AWS Lambda. Code that depends on a full Node.js runtime, on a specific region, or on Vercel-only packages may need changes when server-side support arrives. Each such difference will be listed here rather than discovered in production.

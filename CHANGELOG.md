@@ -20,4 +20,7 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - DCO sign-off and dependency licence checks in CI, and `THIRD_PARTY_NOTICES.md`
 - `pnpm github-app:setup` creates the GitHub App for an install and stores its credentials as Worker secrets
 - `POST /v1/github/webhook`, which verifies GitHub's signature; events are acknowledged but not acted on yet
+- CLI commands that match Vercel's: `virga` (deploy), `virga ls`, `virga rollback`, `virga project ls`, `--token`, `--yes`
+- The CLI reads `vercel.json` (`outputDirectory`) and the output of `vercel build`, and names the settings it does not apply yet
+- A "Migrate from Vercel" guide with the state of compatibility
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

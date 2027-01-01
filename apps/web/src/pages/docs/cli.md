@@ -45,7 +45,11 @@ Put a `virga.json` in your project root to skip the flags:
 }
 ```
 
-Then `virga deploy` is enough.
+Then `virga deploy`, or just `virga`, is enough.
+
+### Projects set up for Vercel
+
+Without a `virga.json`, the CLI reads `outputDirectory` from your `vercel.json`, or uses `.vercel/output/static` if you have run `vercel build`. Settings it does not apply yet are named before the deploy. See [Migrate from Vercel](/docs/migrate-from-vercel/).
 
 ### What is uploaded
 
@@ -64,11 +68,17 @@ Limits: 20,000 files per deployment, 25 MB per file.
 Every deployment stays available at its own URL. To make an existing one the production deployment, promote it:
 
 ```sh
-virga deployments --project my-site   # list ids, newest first
-virga promote k3v9x0q2ab               # or pass the deployment URL
+virga ls --project my-site   # list ids, newest first
+virga promote k3v9x0q2ab      # or pass the deployment URL
 ```
 
-This is also how you roll back: promote the deployment that was live before. Nothing is rebuilt or re-uploaded; only the production hostname changes. Visitors see the change within about a minute.
+To go back to the production deployment that was live before the current one:
+
+```sh
+virga rollback --project my-site
+```
+
+A rollback is a promotion of an earlier deployment. Nothing is rebuilt or re-uploaded; only the production hostname changes. Visitors see the change within about a minute.
 
 ## Other commands
 
