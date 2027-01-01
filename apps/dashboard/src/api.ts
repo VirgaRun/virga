@@ -58,6 +58,8 @@ export interface Deployment {
   status: "uploading" | "ready" | "failed";
   url: string;
   productionUrl: string | null;
+  /** The deployment the production hostname serves right now. */
+  current: boolean;
   fileCount: number;
   totalSize: number;
   createdAt: number;

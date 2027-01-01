@@ -34,15 +34,20 @@ function urlFor(c: Context<AppEnv>, hostname: string): string {
   return `${protocol}//${hostname}${port ? `:${port}` : ""}`;
 }
 
-function present(c: Context<AppEnv>, d: Deployment, projectName: string) {
+type ProjectRef = { name: string; productionDeploymentId: string | null };
+
+function present(c: Context<AppEnv>, d: Deployment, project: ProjectRef) {
   const domain = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  const current = d.id === project.productionDeploymentId;
   return {
     id: d.id,
-    project: projectName,
+    project: project.name,
     target: d.target,
     status: d.status,
     url: urlFor(c, d.hostname),
-    productionUrl: d.target === "production" && domain ? urlFor(c, `${projectName}.${domain}`) : null,
+    /** True for the one deployment the project's production hostname serves. */
+    current,
+    productionUrl: current && domain ? urlFor(c, `${project.name}.${domain}`) : null,
     fileCount: d.fileCount,
     totalSize: d.totalSize,
     createdAt: d.createdAt,
@@ -102,7 +107,7 @@ projectRoutes.get("/:name", async (c) => {
       productionDeploymentId: project.productionDeploymentId,
       productionUrl: project.productionDeploymentId && domain ? urlFor(c, `${project.name}.${domain}`) : null,
     },
-    deployments: rows.map((d) => present(c, d, project.name)),
+    deployments: rows.map((d) => present(c, d, project)),
   });
 });
 
@@ -166,7 +171,7 @@ deploymentRoutes.post("/", async (c) => {
   await db.insert(deployments).values(row);
 
   const missing = await findMissing(db, teamId, [...new Set(files.map((f) => f.sha256))]);
-  return c.json({ deployment: present(c, row, name), missing }, 201);
+  return c.json({ deployment: present(c, row, project), missing }, 201);
 });
 
 // Step 3: every file is uploaded; make the deployment reachable.
@@ -180,7 +185,7 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
   if (!deployment) throw new HttpError(404, "Deployment not found.");
   const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
   if (!project) throw new HttpError(404, "Deployment not found.");
-  if (deployment.status === "ready") return c.json({ deployment: present(c, deployment, project.name) });
+  if (deployment.status === "ready") return c.json({ deployment: present(c, deployment, project) });
   if (deployment.status !== "uploading") throw new HttpError(409, "This deployment failed and cannot be finalized.");
 
   const pending = await c.env.BUCKET.get(pendingManifestKey(deployment.id));
@@ -210,7 +215,10 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
   await db.update(deployments).set({ status: "ready", readyAt }).where(eq(deployments.id, deployment.id));
   await c.env.BUCKET.delete(pendingManifestKey(deployment.id));
 
-  return c.json({ deployment: present(c, { ...deployment, status: "ready", readyAt }, project.name) });
+  const productionDeploymentId = deployment.target === "production" ? deployment.id : project.productionDeploymentId;
+  return c.json({
+    deployment: present(c, { ...deployment, status: "ready", readyAt }, { name: project.name, productionDeploymentId }),
+  });
 });
 
 deploymentRoutes.get("/:id", async (c) => {
@@ -220,7 +228,33 @@ deploymentRoutes.get("/:id", async (c) => {
   });
   if (!deployment) throw new HttpError(404, "Deployment not found.");
   const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
-  return c.json({ deployment: present(c, deployment, project?.name ?? "") });
+  if (!project) throw new HttpError(404, "Deployment not found.");
+  return c.json({ deployment: present(c, deployment, project) });
+});
+
+// Point the project's production hostname at an existing deployment. This is
+// both "promote a preview" and "roll back to an earlier deployment": no files
+// move, only the hostname record changes.
+deploymentRoutes.post("/:id/promote", async (c) => {
+  const domain = deployDomain(c);
+  const db = c.get("db");
+  const { teamId } = c.get("principal");
+  const deployment = await db.query.deployments.findFirst({
+    where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, teamId)),
+  });
+  if (!deployment) throw new HttpError(404, "Deployment not found.");
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
+  if (!project) throw new HttpError(404, "Deployment not found.");
+  if (deployment.status !== "ready") {
+    throw new HttpError(409, "Only a ready deployment can be promoted to production.");
+  }
+
+  const record: HostRecord = { deploymentId: deployment.id, teamId, production: true };
+  await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), JSON.stringify(record));
+  await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
+  return c.json({
+    deployment: present(c, deployment, { name: project.name, productionDeploymentId: deployment.id }),
+  });
 });
 
 export const blobRoutes = new Hono<AppEnv>();

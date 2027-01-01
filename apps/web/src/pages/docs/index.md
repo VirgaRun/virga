@@ -14,6 +14,7 @@ Virga is an open-source deployment platform that runs on Cloudflare. You install
 - **`virga deploy`** uploads a folder of static files and gives you a URL.
 - **Preview URLs.** Every deployment keeps its own address, such as `my-site--k3v9x0q2ab.example.com`.
 - **Production URLs.** `virga deploy --prod` points `my-site.example.com` at the new deployment.
+- **Instant rollback.** `virga promote` points production back at any earlier deployment.
 - **Fast repeat deploys.** Files are stored by content hash, so only changed files are uploaded.
 - **A dashboard** listing projects and deployments, with access tokens for the CLI and CI.
 

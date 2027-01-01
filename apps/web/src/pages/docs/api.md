@@ -106,6 +106,7 @@ Response, status `201`:
     "status": "uploading",
     "url": "https://my-site--k3v9x0q2ab.example.com",
     "productionUrl": null,
+    "current": false,
     "fileCount": 1,
     "totalSize": 5120,
     "createdAt": 1798841208163,
@@ -127,7 +128,11 @@ Makes the deployment reachable. Fails with `409` and a `missing` list if any fil
 
 ### `GET /v1/deployments/:id`
 
-Returns one deployment.
+Returns one deployment. `current` is `true` for the deployment the production hostname serves.
+
+### `POST /v1/deployments/:id/promote`
+
+Points the project's production hostname at this deployment. Use it to promote a preview or to roll back to an earlier deployment. The deployment must be `ready`; otherwise the answer is `409`.
 
 ## Tokens
 

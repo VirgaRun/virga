@@ -12,6 +12,7 @@ The goal is the everyday Vercel workflow as open-source software on Cloudflare. 
 - One Worker holding the dashboard, API and deployment router
 - Static deployments from the CLI, with preview and production URLs
 - GitHub sign-in, teams, access tokens
+- Promote and roll back to any earlier deployment
 - This website and these docs
 
 ## 2. The deploy loop
@@ -19,7 +20,6 @@ The goal is the everyday Vercel workflow as open-source software on Cloudflare. 
 - GitHub App: a preview deployment for every pull request, production on merge
 - Builds on GitHub Actions first, then Cloudflare Containers
 - Environment variables, build and runtime logs
-- Instant rollback to any earlier deployment
 
 ## 3. Frameworks
 

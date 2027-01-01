@@ -7,8 +7,10 @@ export interface DeploymentInfo {
   status: string;
   url: string;
   productionUrl: string | null;
+  current: boolean;
   fileCount: number;
   totalSize: number;
+  createdAt: number;
 }
 
 export class Client {

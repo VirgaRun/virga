@@ -42,6 +42,8 @@ To try a deploy locally: `VIRGA_API_URL=http://localhost:8787 VIRGA_TOKEN=<boots
 2. `PUT /v1/blobs/:sha256` for each missing file. The server re-hashes the bytes.
 3. `POST /v1/deployments/:id/finalize` writes the manifest and hostnames to KV. Only then is the deployment reachable.
 
+4. `POST /v1/deployments/:id/promote` repoints the production hostname at any ready deployment (promote and rollback are the same operation).
+
 Hostnames: a deployment is `<project>--<id>.<DEPLOY_DOMAIN>`; production is `<project>.<DEPLOY_DOMAIN>`.
 
 ## Rules that must keep holding
