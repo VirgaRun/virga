@@ -3,7 +3,7 @@
 // src/index.ts
 import { spawn } from "node:child_process";
 import { readFile as readFile4, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
-import { basename, resolve as resolve2 } from "node:path";
+import { basename, resolve as resolve3 } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
@@ -121,14 +121,14 @@ var MAX_DESTINATION_LENGTH = 4096;
 var REDIRECT_STATUSES = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
 var FORBIDDEN_HEADERS = /* @__PURE__ */ new Set(["content-length", "content-encoding", "transfer-encoding", "connection", "etag"]);
 var HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;
-function hasUnsafeCharacter(text, allowSpaces) {
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
+function hasUnsafeCharacter(text2, allowSpaces) {
+  for (let i = 0; i < text2.length; i++) {
+    const code = text2.charCodeAt(i);
     if (code === 127 || code < 32 ? !(allowSpaces && code === 9) : code === 32 && !allowSpaces) return true;
   }
   return false;
 }
-var escapeLiteral = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+var escapeLiteral = (text2) => text2.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 function readGroup(source, start) {
   let depth = 0;
   for (let i = start; i < source.length; i++) {
@@ -205,6 +205,52 @@ function compileSource(source) {
   }
   return { re: full, keys };
 }
+function matchSource(rule, pathname) {
+  const match = new RegExp(rule.re, "i").exec(pathname);
+  if (!match) return null;
+  const params = {};
+  rule.keys.forEach((key, index) => {
+    params[key] = match[index + 1] ?? "";
+  });
+  return params;
+}
+function conditionValue(condition, request) {
+  if (condition.t === "host") return request.host;
+  const key = condition.k ?? "";
+  if (condition.t === "header") return request.header(key);
+  if (condition.t === "cookie") return request.cookie(key);
+  return request.query(key);
+}
+function matchCondition(condition, request) {
+  const value = conditionValue(condition, request);
+  if (value === null) return null;
+  if (condition.v === void 0) return {};
+  const match = new RegExp(`^(?:${condition.v})$`).exec(value);
+  if (!match) return null;
+  const groups = {};
+  for (const [name, captured] of Object.entries(match.groups ?? {})) groups[name] = captured ?? "";
+  return groups;
+}
+function matchRule(rule, request) {
+  const params = matchSource(rule, request.path);
+  if (!params) return null;
+  for (const condition of rule.missing ?? []) {
+    if (matchCondition(condition, request)) return null;
+  }
+  for (const condition of rule.has ?? []) {
+    const groups = matchCondition(condition, request);
+    if (!groups) return null;
+    Object.assign(params, groups);
+  }
+  return params;
+}
+function fillDestination(to, params) {
+  const filled = to.replace(/:([A-Za-z0-9_]+)[*+?]?/g, (whole, name) => name in params ? params[name] : whole).replace(/\$(\d+)/g, (whole, index) => {
+    const key = String(Number(index) - 1);
+    return key in params ? params[key] : whole;
+  });
+  return /^[/\\]/.test(filled) ? filled.replace(/^[/\\]+/, "/") : filled;
+}
 function parseConditions(input, where) {
   if (input === void 0) return { conditions: void 0 };
   if (!Array.isArray(input)) return { error: `${where} must be a list.` };
@@ -244,6 +290,7 @@ function parseConditions(input, where) {
 }
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isExternal = (destination) => /^https?:\/\//i.test(destination);
+var isExternalDestination = isExternal;
 var EXTERNAL_ORIGIN = /^https?:\/\/[^/?#]*/i;
 var PLAIN_HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 function splitExternalDestination(to) {
@@ -395,10 +442,10 @@ function readBuildSettings(raw, file) {
   }
   return out;
 }
-function parseProjectConfig(text) {
+function parseProjectConfig(text2) {
   let raw;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(text2);
   } catch (e) {
     return { error: `virga.json is not valid JSON: ${e.message}` };
   }
@@ -435,10 +482,10 @@ var VERCEL_KEYS_NOT_APPLIED = [
   "git",
   "github"
 ];
-function parseVercelConfig(text) {
+function parseVercelConfig(text2) {
   let raw;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(text2);
   } catch (e) {
     return { error: `vercel.json is not valid JSON: ${e.message}` };
   }
@@ -563,10 +610,10 @@ var Client = class {
     } catch (e) {
       throw new ApiError(`Could not reach ${this.creds.apiUrl}: ${e.message}`, true);
     }
-    const text = await res.text();
+    const text2 = await res.text();
     let json;
     try {
-      json = JSON.parse(text);
+      json = JSON.parse(text2);
     } catch {
       json = null;
     }
@@ -592,26 +639,386 @@ var ApiError = class extends CliError {
   missing;
 };
 
-// src/dotenv.ts
-var DOTENV_HEADER = "# Created by Virga CLI";
-var BARE = /^[A-Za-z0-9_./:@+,-]+$/;
-function quoteDotenvValue(value) {
-  if (BARE.test(value)) return value;
-  if (!value.includes('"') && !/\\[nr]/.test(value)) return `"${value}"`;
-  if (!value.includes("'")) return `'${value}'`;
-  if (!value.includes("`")) return `\`${value}\``;
+// src/dev.ts
+import { createReadStream } from "node:fs";
+import { createServer } from "node:http";
+import { Readable } from "node:stream";
+
+// ../db/src/store.ts
+function blobKey(teamId, sha256) {
+  return `blobs/${teamId}/${sha256}`;
+}
+function packDeployment(deployment) {
+  return JSON.stringify(deployment.routing ? { v: 2, ...deployment } : deployment.files);
+}
+function unpackDeployment(raw) {
+  const value = raw;
+  if (value.v === 2 && value.files) return { files: value.files, routing: value.routing ?? null };
+  return { files: raw, routing: null };
+}
+var hostKey = (hostname) => `host:${hostname}`;
+var manifestKey = (deploymentId) => `manifest:${deploymentId}`;
+
+// ../db/src/protection.ts
+var PROTECTION_COOKIE = "__virga_pw";
+var PROTECTION_PATH = "/_virga/password";
+var PROTECTION_COOKIE_DAYS = 7;
+var MAX_PASSWORD_LENGTH = 200;
+var encoder = new TextEncoder();
+var toBase64 = (bytes) => btoa(String.fromCharCode(...bytes));
+var fromBase64 = (value) => Uint8Array.from(atob(value), (ch) => ch.charCodeAt(0));
+async function derive(password, salt, iterations) {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: salt.slice().buffer, iterations },
+    key,
+    256
+  );
+  return new Uint8Array(bits);
+}
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+async function verifyPassword(password, stored) {
+  if (password.length > MAX_PASSWORD_LENGTH) return false;
+  try {
+    return sameBytes(await derive(password, fromBase64(stored.s), stored.i), fromBase64(stored.h));
+  } catch {
+    return false;
+  }
+}
+async function accessCookieValue(stored, hostname) {
+  const key = await crypto.subtle.importKey("raw", fromBase64(stored.h), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign"
+  ]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(hostname)));
+  return toBase64(mac).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function hasAccess(cookie, stored, hostname) {
+  if (!cookie) return false;
+  try {
+    return sameBytes(encoder.encode(cookie), encoder.encode(await accessCookieValue(stored, hostname)));
+  } catch {
+    return false;
+  }
+}
+
+// ../../apps/router/src/content-type.ts
+var TYPES = {
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  map: "application/json; charset=utf-8",
+  webmanifest: "application/manifest+json; charset=utf-8",
+  xml: "application/xml; charset=utf-8",
+  txt: "text/plain; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+  csv: "text/csv; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  ttf: "font/ttf",
+  otf: "font/otf",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  pdf: "application/pdf",
+  wasm: "application/wasm",
+  zip: "application/zip"
+};
+function contentTypeFor(path) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  const ext = dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
+  return TYPES[ext] ?? "application/octet-stream";
+}
+
+// ../../apps/router/src/index.ts
+var PROXY_MARK = "x-virga-proxied";
+async function handleDeploymentRequest(request, env2, hostname) {
+  const host = await env2.ROUTES.get(hostKey(hostname), { type: "json", cacheTtl: 60 });
+  if (!host) return text("Deployment not found", 404);
+  if (!host.protect) return serve(request, env2, hostname, host);
+  const refused = await passwordGate(request, hostname, host.protect);
+  if (refused) return refused;
+  const response = await serve(request, env2, hostname, host);
+  const headers = new Headers(response.headers);
+  const caching = headers.get("cache-control");
+  if (caching) headers.set("cache-control", caching.replace(/\bpublic\b/gi, "private"));
+  headers.set("x-robots-tag", "noindex");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+async function serve(request, env2, hostname, host) {
+  const readOnly = request.method === "GET" || request.method === "HEAD";
+  const notAllowed = () => new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+  const stored = await env2.ROUTES.get(manifestKey(host.deploymentId), { type: "json", cacheTtl: 3600 });
+  if (!stored) return text("Deployment not found", 404);
+  const { files: manifest, routing } = unpackDeployment(stored);
+  if (!readOnly && !routing?.rewrites.some((rule) => isExternalDestination(rule.to))) return notAllowed();
+  const url = new URL(request.url);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return text("Bad request", 400);
+  }
+  const rawPath = url.pathname;
+  const redirect = (location, status2 = 308) => {
+    const target = location.includes("?") ? location : location + url.search;
+    return new Response(null, { status: status2, headers: { location: target } });
+  };
+  const ruleRequest = {
+    path: rawPath,
+    host: hostname,
+    header: (name) => request.headers.get(name),
+    query: (name) => url.searchParams.get(name),
+    cookie: (name) => readCookie(request.headers.get("cookie"), name)
+  };
+  if (routing) {
+    for (const rule of routing.redirects) {
+      const params = matchRule(rule, ruleRequest);
+      if (params) return redirect(fillDestination(rule.to, params), rule.status);
+    }
+    const canonical = canonicalPath(rawPath, routing);
+    if (canonical !== rawPath) return redirect(canonical);
+  }
+  let match = readOnly ? resolve(manifest, pathname, routing) : null;
+  if (match?.redirect) return redirect(rawPath + "/");
+  if (!match?.path && routing) {
+    for (const rule of routing.rewrites) {
+      const params = matchRule(rule, ruleRequest);
+      if (!params) continue;
+      if (isExternalDestination(rule.to)) {
+        const proxied = await proxy(request, rule.to, params, url, hostname, env2);
+        return decorate(proxied, routing, ruleRequest, host.production);
+      }
+      if (!readOnly) return notAllowed();
+      const destination = fillDestination(rule.to, params).split(/[?#]/)[0];
+      let decoded;
+      try {
+        decoded = decodeURIComponent(destination);
+      } catch {
+        return text("Bad request", 400);
+      }
+      match = resolve(manifest, decoded, routing);
+      if (match?.redirect) match = { path: decoded + "/index.html" };
+      break;
+    }
+  }
+  if (!readOnly) return notAllowed();
+  let status = 200;
+  let file = match?.path;
+  if (!file) {
+    if (!manifest["/404.html"]) return text("Not found", 404);
+    file = "/404.html";
+    status = 404;
+  }
+  const [sha256] = manifest[file];
+  const etag = `"${sha256}"`;
+  const headers = new Headers({
+    "content-type": contentTypeFor(file),
+    etag,
+    // Always revalidate; the ETag is the content hash, so unchanged files
+    // cost a 304 and a new deployment is visible immediately.
+    "cache-control": "public, max-age=0, must-revalidate",
+    "x-content-type-options": "nosniff"
+  });
+  if (routing) {
+    for (const rule of routing.headers) {
+      if (!matchRule(rule, ruleRequest)) continue;
+      for (const [name, value] of rule.headers) headers.set(name, value);
+    }
+    headers.set("etag", etag);
+  }
+  if (!host.production) headers.set("x-robots-tag", "noindex");
+  if (status === 200 && request.headers.get("if-none-match") === etag) {
+    return new Response(null, { status: 304, headers });
+  }
+  if (request.method === "HEAD") {
+    headers.set("content-length", String(manifest[file][1]));
+    return new Response(null, { status, headers });
+  }
+  const object = await env2.BUCKET.get(blobKey(host.teamId, sha256));
+  if (!object) return text("Deployment file is missing from storage", 500);
+  return new Response(object.body, { status, headers });
+}
+async function proxy(request, to, params, url, hostname, env2) {
+  if (request.headers.has(PROXY_MARK)) return text("This address is rewritten in a loop", 508);
+  const { origin, rest } = splitExternalDestination(to);
+  let target;
+  try {
+    target = new URL(origin + fillDestination(rest, params));
+  } catch {
+    return text("Bad request", 400);
+  }
+  if (target.origin !== new URL(origin).origin) return text("Bad gateway", 502);
+  const targetHost = target.hostname.toLowerCase();
+  if (targetHost === hostname || targetHost === env2.CONTROL_HOST?.trim().toLowerCase()) {
+    return text("This address is rewritten to a site it may not be sent to", 502);
+  }
+  for (const [name, value] of url.searchParams) {
+    if (!target.searchParams.has(name)) target.searchParams.append(name, value);
+  }
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  const cookies = (headers.get("cookie") ?? "").split(";").filter((part) => part.split("=")[0]?.trim() !== PROTECTION_COOKIE).join(";").trim();
+  if (cookies) headers.set("cookie", cookies);
+  else headers.delete("cookie");
+  headers.set(PROXY_MARK, "1");
+  headers.set("x-forwarded-host", hostname);
+  headers.set("x-forwarded-proto", url.protocol.replace(":", ""));
+  const hasBody = request.method !== "GET" && request.method !== "HEAD" && request.body !== null;
+  try {
+    return await fetch(target, {
+      method: request.method,
+      headers,
+      body: hasBody ? request.body : void 0,
+      // A redirect from the other site is the visitor's to follow, not ours.
+      redirect: "manual",
+      ...hasBody ? { duplex: "half" } : {}
+    });
+  } catch {
+    return text("The site this address is rewritten to could not be reached", 502);
+  }
+}
+function decorate(response, routing, ruleRequest, production) {
+  const headers = new Headers(response.headers);
+  for (const rule of routing.headers) {
+    if (!matchRule(rule, ruleRequest)) continue;
+    for (const [name, value] of rule.headers) headers.set(name, value);
+  }
+  if (!production) headers.set("x-robots-tag", "noindex");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+function canonicalPath(path, routing) {
+  let result = path;
+  if (routing.cleanUrls) {
+    if (result.endsWith("/index.html")) result = result.slice(0, -"index.html".length);
+    else if (result.endsWith(".html")) result = result.slice(0, -".html".length);
+  }
+  if (result === "/") return result;
+  if (routing.trailingSlash === false && result.endsWith("/")) return result.replace(/\/+$/, "") || "/";
+  if (routing.trailingSlash === true && !result.endsWith("/") && !/\.[^/]+$/.test(result)) return result + "/";
+  return result;
+}
+function resolve(manifest, pathname, routing = null) {
+  if (pathname.endsWith("/")) {
+    const index = pathname + "index.html";
+    if (manifest[index]) return { path: index };
+    const page = pathname.slice(0, -1) + ".html";
+    if (routing?.trailingSlash === true && pathname !== "/" && manifest[page]) return { path: page };
+    return null;
+  }
+  if (manifest[pathname]) return { path: pathname };
+  if (manifest[pathname + ".html"]) return { path: pathname + ".html" };
+  if (manifest[pathname + "/index.html"]) {
+    if (routing?.trailingSlash === false) return { path: pathname + "/index.html" };
+    return { redirect: true };
+  }
   return null;
 }
-function formatDotenv(vars) {
-  const lines = [DOTENV_HEADER];
-  const skipped = [];
-  for (const { key, value } of vars) {
-    const quoted = value.includes("\r") ? null : quoteDotenvValue(value);
-    if (quoted === null) skipped.push(key);
-    else lines.push(`${key}=${quoted}`);
+async function passwordGate(request, hostname, protect2) {
+  const url = new URL(request.url);
+  const submitting = request.method === "POST" && url.pathname === PROTECTION_PATH;
+  if (!submitting) {
+    if (await hasAccess(readCookie(request.headers.get("cookie"), PROTECTION_COOKIE), protect2, hostname)) return null;
+    return passwordPage(hostname, url.pathname + url.search, false);
   }
-  return { text: `${lines.join("\n")}
-`, skipped };
+  let password = "";
+  let next = "/";
+  try {
+    const form = await request.formData();
+    password = String(form.get("password") ?? "");
+    next = String(form.get("next") ?? "/");
+  } catch {
+    return passwordPage(hostname, "/", true);
+  }
+  if (!/^\/(?![/\\])/.test(next) || next.startsWith(PROTECTION_PATH)) next = "/";
+  if (!await verifyPassword(password, protect2)) return passwordPage(hostname, next, true);
+  const cookie = [
+    `${PROTECTION_COOKIE}=${await accessCookieValue(protect2, hostname)}`,
+    "Path=/",
+    `Max-Age=${PROTECTION_COOKIE_DAYS * 24 * 60 * 60}`,
+    "HttpOnly",
+    "SameSite=Lax",
+    ...url.protocol === "https:" ? ["Secure"] : []
+  ].join("; ");
+  return new Response(null, {
+    status: 303,
+    headers: { location: next, "set-cookie": cookie, "cache-control": "no-store" }
+  });
+}
+var escapeHtml = (value) => value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+function passwordPage(hostname, next, wrong) {
+  const body = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Password required</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  form { width: min(22rem, calc(100vw - 3rem)); }
+  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+  p { margin: 0 0 1.25rem; opacity: .7; overflow-wrap: anywhere; }
+  label { display: block; font-weight: 600; margin-bottom: .375rem; }
+  input, button { box-sizing: border-box; width: 100%; font: inherit; padding: .625rem .75rem; border-radius: .5rem; }
+  input { border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); background: Canvas; color: CanvasText; }
+  button { margin-top: .75rem; border: 0; background: CanvasText; color: Canvas; font-weight: 600; cursor: pointer; }
+  .error { color: #d92d20; opacity: 1; margin: .5rem 0 0; }
+</style>
+</head>
+<body>
+<form method="post" action="${PROTECTION_PATH}">
+  <h1>Password required</h1>
+  <p>${escapeHtml(hostname)} is protected.</p>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus${wrong ? ' aria-invalid="true" aria-describedby="error"' : ""}>
+  ${wrong ? '<p class="error" id="error" role="alert">That password is not right.</p>' : ""}
+  <input type="hidden" name="next" value="${escapeHtml(next)}">
+  <button type="submit">Continue</button>
+</form>
+</body>
+</html>`;
+  return new Response(body, {
+    status: 401,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-robots-tag": "noindex",
+      "x-frame-options": "DENY",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"
+    }
+  });
+}
+function readCookie(header, name) {
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const equals = part.indexOf("=");
+    if (equals === -1) continue;
+    if (part.slice(0, equals).trim() === name) return part.slice(equals + 1).trim();
+  }
+  return null;
+}
+function text(body, status) {
+  return new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
 }
 
 // src/files.ts
@@ -654,6 +1061,132 @@ async function collectFiles(root) {
   await walk(root, "");
   if (files.length === 0) throw new CliError(`${root} has no files to deploy.`);
   return files;
+}
+
+// src/dev.ts
+var HOSTNAME = "localhost";
+var TEAM = "local";
+var DEPLOYMENT = "local";
+var FRESH_MS = 500;
+function createDevHandler(source) {
+  let loaded;
+  const warned = /* @__PURE__ */ new Set();
+  const warn = (message) => {
+    if (warned.has(message)) return;
+    warned.add(message);
+    source.warn?.(message);
+  };
+  async function load() {
+    if (loaded && Date.now() - loaded.at < FRESH_MS) return loaded;
+    const files = await collectFiles(source.directory);
+    const manifest = {};
+    const paths = /* @__PURE__ */ new Map();
+    for (const file of files) {
+      manifest[file.path] = [file.sha256, file.size];
+      paths.set(blobKey(TEAM, file.sha256), file.absolutePath);
+    }
+    let routing = null;
+    try {
+      const parsed = parseRouting(await source.routing() ?? {});
+      if ("error" in parsed) warn(`Routing rules ignored: ${parsed.error}`);
+      else {
+        routing = parsed.routing;
+        for (const warning of parsed.warnings) warn(warning);
+      }
+    } catch (e) {
+      warn(`Routing rules ignored: ${e.message}`);
+    }
+    loaded = { at: Date.now(), manifest: packDeployment({ files: manifest, routing }), paths };
+    return loaded;
+  }
+  const host = { deploymentId: DEPLOYMENT, teamId: TEAM, production: true };
+  return async (request) => {
+    const current = await load();
+    const env2 = {
+      ROUTES: {
+        get: async (key) => key === hostKey(HOSTNAME) ? host : key === manifestKey(DEPLOYMENT) ? JSON.parse(current.manifest) : null
+      },
+      BUCKET: {
+        get: async (key) => {
+          const path = current.paths.get(key);
+          return path ? { body: Readable.toWeb(createReadStream(path)) } : null;
+        }
+      }
+    };
+    const response = await handleDeploymentRequest(request, env2, HOSTNAME);
+    const headers = new Headers(response.headers);
+    headers.set("cache-control", "no-store");
+    headers.delete("etag");
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  };
+}
+function toRequest(req, port) {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value === void 0 || name.startsWith(":")) continue;
+    for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
+  }
+  headers.delete("if-none-match");
+  const hasBody = req.method !== "GET" && req.method !== "HEAD";
+  return new Request(`http://${HOSTNAME}:${port}${req.url ?? "/"}`, {
+    method: req.method,
+    headers,
+    body: hasBody ? Readable.toWeb(req) : void 0,
+    ...hasBody ? { duplex: "half" } : {}
+  });
+}
+async function send(response, res) {
+  const headers = {};
+  response.headers.forEach((value, name) => {
+    if (name !== "set-cookie") headers[name] = value;
+  });
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length > 0) headers["set-cookie"] = cookies;
+  res.writeHead(response.status, headers);
+  if (!response.body) {
+    res.end();
+    return;
+  }
+  Readable.fromWeb(response.body).pipe(res);
+}
+function startDevServer(options) {
+  const handle = createDevHandler(options);
+  const server = createServer((req, res) => {
+    handle(toRequest(req, options.port)).then((response) => {
+      options.onRequest?.(req.method ?? "GET", req.url ?? "/", response.status);
+      return send(response, res);
+    }).catch((e) => {
+      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+      res.end(`virga dev: ${e.message}
+`);
+    });
+  });
+  return new Promise((resolve4, reject) => {
+    server.once("error", reject);
+    server.listen(options.port, "127.0.0.1", () => resolve4(server));
+  });
+}
+
+// src/dotenv.ts
+var DOTENV_HEADER = "# Created by Virga CLI";
+var BARE = /^[A-Za-z0-9_./:@+,-]+$/;
+function quoteDotenvValue(value) {
+  if (BARE.test(value)) return value;
+  if (!value.includes('"') && !/\\[nr]/.test(value)) return `"${value}"`;
+  if (!value.includes("'")) return `'${value}'`;
+  if (!value.includes("`")) return `\`${value}\``;
+  return null;
+}
+function formatDotenv(vars) {
+  const lines = [DOTENV_HEADER];
+  const skipped = [];
+  for (const { key, value } of vars) {
+    const quoted = value.includes("\r") ? null : quoteDotenvValue(value);
+    if (quoted === null) skipped.push(key);
+    else lines.push(`${key}=${quoted}`);
+  }
+  return { text: `${lines.join("\n")}
+`, skipped };
 }
 
 // src/git.ts
@@ -703,10 +1236,10 @@ function linkedConfig(existing, name) {
 
 // src/project.ts
 import { readdir as readdir2, readFile as readFile3, stat as stat2 } from "node:fs/promises";
-import { dirname as dirname2, join as join3, resolve } from "node:path";
+import { dirname as dirname2, join as join3, resolve as resolve2 } from "node:path";
 var VERCEL_BUILD_OUTPUT = join3(".vercel", "output", "static");
-function readRouting(text, file, warnings) {
-  const raw = JSON.parse(text);
+function readRouting(text2, file, warnings) {
+  const raw = JSON.parse(text2);
   const routing = {};
   for (const key of ROUTING_KEYS) if (raw[key] !== void 0) routing[key] = raw[key];
   if (Object.keys(routing).length === 0) return void 0;
@@ -753,7 +1286,7 @@ async function resolveProject(root) {
 }
 var LOCK_FILES = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json"];
 async function lockFiles(root, rootFiles) {
-  let dir = resolve(root);
+  let dir = resolve2(root);
   let files = rootFiles;
   for (let depth = 0; depth < 8; depth++) {
     const found = files.filter((name) => LOCK_FILES.includes(name));
@@ -766,10 +1299,10 @@ async function lockFiles(root, rootFiles) {
   return [];
 }
 async function readPackageJson(root) {
-  const text = await readIfPresent(join3(root, "package.json"));
-  if (text === null) return null;
+  const text2 = await readIfPresent(join3(root, "package.json"));
+  if (text2 === null) return null;
   try {
-    const raw = JSON.parse(text);
+    const raw = JSON.parse(text2);
     const names = (value) => value && typeof value === "object" ? Object.keys(value) : [];
     return {
       packages: [...names(raw.dependencies), ...names(raw.devDependencies)],
@@ -839,6 +1372,9 @@ Usage
   virga promote <deployment>                  Make a deployment the production one
                                               (takes a deployment id or URL)
   virga rm <deployment> [--yes]               Remove a deployment (id or URL)
+  virga dev [directory] [--port <port>]       Serve the built site on this machine, with its
+                                              redirects, rewrites and headers, as a deployment
+                                              would (default port 3000)
   virga link [project] [--yes]                Tie this directory to a project: writes its name
                                               to virga.json, and creates the project if needed
   virga pull [--environment <environment>]    Fetch the project's variables into .env.local
@@ -909,6 +1445,7 @@ async function main() {
       prod: { type: "boolean" },
       "production-branch": { type: "string" },
       environment: { type: "string" },
+      port: { type: "string", short: "p" },
       // Accepted for compatibility with `vercel deploy --prebuilt`: Virga always uploads what is already built.
       prebuilt: { type: "boolean" },
       // Accepted for compatibility with `vercel env add --force`; setting always replaces.
@@ -939,6 +1476,8 @@ async function main() {
       if (rest[0] === "rm" || rest[0] === "remove") return removeProject(rest[1], values.yes ?? false);
       if (rest[0] === "add") return addProject(rest[1]);
       throw new CliError("Use `virga project ls`, `virga project add <name>` or `virga project rm <name>`.");
+    case "dev":
+      return dev(rest[0], values.port);
     case "link":
       return link(rest[0] ?? values.project, values.yes ?? false);
     case "pull":
@@ -1188,8 +1727,8 @@ async function env(args, opts) {
       throw new CliError(`${file} exists and was not written by this command. Pass --yes to replace it.`);
     }
     const { env: rows } = await client.request("GET", `${base}?values=true&target=${target2}`);
-    const { text, skipped } = formatDotenv(rows.map((row) => ({ key: row.key, value: row.value ?? "" })));
-    await writeFile2(file, text, { mode: 384 });
+    const { text: text2, skipped } = formatDotenv(rows.map((row) => ({ key: row.key, value: row.value ?? "" })));
+    await writeFile2(file, text2, { mode: 384 });
     if (process.env.GITHUB_ACTIONS === "true") {
       for (const row of rows) {
         for (const line of (row.value ?? "").split(/\r?\n/)) {
@@ -1315,6 +1854,33 @@ ${config.framework.hint}` : ""}`
     }
   }
 }
+async function dev(dirArg, portArg) {
+  const port = portArg === void 0 ? 3e3 : Number(portArg);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new CliError("--port must be a number from 1 to 65535.");
+  const config = await resolveProject(".");
+  for (const warning of config.warnings) log(`Note: ${warning}`);
+  if (!dirArg) await checkBuilt(config);
+  const directory = resolve3(dirArg ?? config.outputDirectory ?? ".");
+  const server = await startDevServer({
+    directory,
+    port,
+    // Read again as the server runs, so an edit to the rules shows on the next request.
+    routing: async () => (await resolveProject(".")).routing,
+    warn: (message) => log(`Note: ${message}`),
+    onRequest: (method, path, status) => log(`${status} ${method} ${path}`)
+  }).catch((e) => {
+    if (e.code === "EADDRINUSE") throw new CliError(`Port ${port} is in use. Choose another with --port.`);
+    throw e;
+  });
+  log(`Serving ${directory}`);
+  log(`  http://localhost:${port}`);
+  log("This serves what is built; it does not rebuild. Press Ctrl+C to stop.");
+  await new Promise((done) => {
+    process.once("SIGINT", () => server.close(() => done()));
+    process.once("SIGTERM", () => server.close(() => done()));
+  });
+}
 async function deploy(dirArg, projectArg, prod) {
   const config = await resolveProject(".");
   for (const warning of config.warnings) log(`Note: ${warning}`);
@@ -1324,7 +1890,7 @@ async function deploy(dirArg, projectArg, prod) {
       log(`Detected ${config.framework.name}: deploying ${config.outputDirectory}`);
     }
   }
-  const root = resolve2(dirArg ?? config.outputDirectory ?? ".");
+  const root = resolve3(dirArg ?? config.outputDirectory ?? ".");
   const project = projectArg ?? config.name ?? slugifyProjectName(basename(process.cwd()));
   const nameError = validateProjectName(project);
   if (nameError) throw new CliError(`${nameError} Set one with --project or "name" in virga.json.`);

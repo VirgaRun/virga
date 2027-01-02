@@ -8,26 +8,33 @@ import {
 } from "@virga/config";
 import {
   accessCookieValue,
-  blobKey,
   type HostProtection,
-  type HostRecord,
   hasAccess,
-  hostKey,
-  manifestKey,
   PROTECTION_COOKIE,
   PROTECTION_COOKIE_DAYS,
   PROTECTION_PATH,
-  type StoredManifest,
-  unpackDeployment,
   verifyPassword,
-} from "@virga/db";
+} from "@virga/db/protection";
+import { blobKey, type HostRecord, hostKey, manifestKey, type StoredManifest, unpackDeployment } from "@virga/db/store";
 import { contentTypeFor } from "./content-type";
 
+// The router asks for very little from its storage, and says so here rather
+// than naming Cloudflare's types: KV and R2 fit these, and so does the local
+// server behind `virga dev`, which runs this same code over a directory.
+
+/** hostname -> deployment, and deployment -> file manifest. */
+export interface RouteStore {
+  get(key: string, options: { type: "json"; cacheTtl?: number }): Promise<unknown>;
+}
+
+/** Deployment files, content-addressed per team. */
+export interface FileStore {
+  get(key: string): Promise<{ body: ReadableStream } | null>;
+}
+
 export interface RouterEnv {
-  /** hostname -> deployment, and deployment -> file manifest. */
-  ROUTES: KVNamespace;
-  /** Deployment files, content-addressed per team. */
-  BUCKET: R2Bucket;
+  ROUTES: RouteStore;
+  BUCKET: FileStore;
   /** The dashboard's hostname, which a site's rewrite may never be pointed at. */
   CONTROL_HOST?: string;
 }
@@ -46,7 +53,7 @@ const PROXY_MARK = "x-virga-proxied";
  * passed back. Only such a rewrite accepts methods other than GET and HEAD.
  */
 export async function handleDeploymentRequest(request: Request, env: RouterEnv, hostname: string): Promise<Response> {
-  const host = await env.ROUTES.get<HostRecord>(hostKey(hostname), { type: "json", cacheTtl: 60 });
+  const host = (await env.ROUTES.get(hostKey(hostname), { type: "json", cacheTtl: 60 })) as HostRecord | null;
   if (!host) return text("Deployment not found", 404);
   if (!host.protect) return serve(request, env, hostname, host);
 

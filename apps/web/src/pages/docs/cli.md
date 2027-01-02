@@ -116,6 +116,19 @@ Limits: 20,000 files per deployment, 25 MB per file.
 - A `404.html` at the root is used for missing pages.
 - Preview deployments send `X-Robots-Tag: noindex`, so search engines skip them.
 
+## Preview on your machine
+
+```sh
+virga build
+virga dev              # http://localhost:3000
+virga dev --port 8080
+virga dev ./public     # a directory you name
+```
+
+`virga dev` serves your built site the way a deployment of it is served: the same redirects, rewrites (including those to another site), headers, clean URLs and 404 page. It runs the same code that answers requests in production, so what you see is what `virga deploy` will give you.
+
+It serves what is built and does not rebuild: for editing with instant reload, use your framework's own dev server. Changes to the built files and to the rules in `virga.json` show on the next request. It listens on your machine only, and skips the same files a deploy skips, such as `.env`.
+
 ## Promote and roll back
 
 Every deployment stays available at its own URL. To make an existing one the production deployment, promote it:

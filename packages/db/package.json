@@ -5,7 +5,9 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./store": "./src/store.ts",
+    "./protection": "./src/protection.ts"
   },
   "scripts": {
     "generate": "drizzle-kit generate",
