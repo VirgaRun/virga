@@ -284,6 +284,41 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isExternal = (destination: string) => /^https?:\/\//i.test(destination);
 
+/** Whether a rewrite's destination is on another site, which the router reaches by proxying. */
+export const isExternalDestination = isExternal;
+
+const EXTERNAL_ORIGIN = /^https?:\/\/[^/?#]*/i;
+const PLAIN_HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * Split an external destination into its origin ("https://api.example.com")
+ * and everything after it. Captured values are only ever put into the second
+ * part, so a visitor can never choose which site a request is sent to.
+ */
+export function splitExternalDestination(to: string): { origin: string; rest: string } {
+  const origin = EXTERNAL_ORIGIN.exec(to)?.[0] ?? "";
+  return { origin, rest: to.slice(origin.length) };
+}
+
+/** Check the site an external rewrite points at. Returns a problem, or null. */
+function checkExternalOrigin(to: string): string | null {
+  const { origin } = splitExternalDestination(to);
+  const authority = origin.replace(/^https?:\/\//i, "");
+  const [host = "", port, ...more] = authority.split(":");
+  if (authority.includes("@") || more.length > 0 || (port !== undefined && !/^\d{1,5}$/.test(port))) {
+    return "has a destination whose site is not a plain domain name, optionally with a port";
+  }
+  const name = host.toLowerCase();
+  if (!PLAIN_HOST.test(name)) {
+    // This also refuses IP addresses and a ":name" placeholder in the host.
+    return "has a destination whose site is not a plain domain name; a captured value cannot choose the site";
+  }
+  if (name === "localhost" || /\.(?:localhost|local|internal|lan|home\.arpa)$/.test(name)) {
+    return "has a destination on a private network name";
+  }
+  return null;
+}
+
 function checkDestination(value: unknown, allowExternal: boolean): string | null {
   if (typeof value !== "string" || value.length === 0) return "needs a destination";
   if (value.length > MAX_DESTINATION_LENGTH)
@@ -365,8 +400,8 @@ export function parseRouting(input: unknown): { routing: RoutingRules | null; wa
 
       if (kind === "rewrites") {
         if (isExternal(to)) {
-          warnings.push(`${where} is skipped: rewrites to another site are not supported yet.`);
-          continue;
+          const problem = checkExternalOrigin(to);
+          if (problem) return { error: `${where} ${problem}.` };
         }
         routing.rewrites.push({ ...compiled, to });
         continue;

@@ -1,4 +1,11 @@
-import { fillDestination, matchRule, type RoutingRules, type RuleRequest } from "@virga/config";
+import {
+  fillDestination,
+  isExternalDestination,
+  matchRule,
+  type RoutingRules,
+  type RuleRequest,
+  splitExternalDestination,
+} from "@virga/config";
 import { blobKey, type HostRecord, hostKey, manifestKey, type StoredManifest, unpackDeployment } from "@virga/db";
 import { contentTypeFor } from "./content-type";
 
@@ -7,18 +14,26 @@ export interface RouterEnv {
   ROUTES: KVNamespace;
   /** Deployment files, content-addressed per team. */
   BUCKET: R2Bucket;
+  /** The dashboard's hostname, which a site's rewrite may never be pointed at. */
+  CONTROL_HOST?: string;
 }
+
+/** Marks a request the router has already proxied once, to stop loops. */
+const PROXY_MARK = "x-virga-proxied";
 
 /**
  * Serve one request for a deployment hostname. This is the hot path for every
  * visitor of every hosted site, so it does exactly two KV reads (both cached
  * at the edge) and at most one R2 read. Routing rules travel inside the
  * manifest, so applying them costs no extra read.
+ *
+ * The one exception is a rewrite to another site: that request is passed on
+ * to the site the deployment's own configuration names, and its answer is
+ * passed back. Only such a rewrite accepts methods other than GET and HEAD.
  */
 export async function handleDeploymentRequest(request: Request, env: RouterEnv, hostname: string): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
-  }
+  const readOnly = request.method === "GET" || request.method === "HEAD";
+  const notAllowed = () => new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
 
   const host = await env.ROUTES.get<HostRecord>(hostKey(hostname), { type: "json", cacheTtl: 60 });
   if (!host) return text("Deployment not found", 404);
@@ -27,6 +42,8 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
   const stored = await env.ROUTES.get(manifestKey(host.deploymentId), { type: "json", cacheTtl: 3600 });
   if (!stored) return text("Deployment not found", 404);
   const { files: manifest, routing } = unpackDeployment(stored);
+  // Files are only ever read. Anything else is for a rewrite to another site.
+  if (!readOnly && !routing?.rewrites.some((rule) => isExternalDestination(rule.to))) return notAllowed();
 
   const url = new URL(request.url);
   let pathname: string;
@@ -62,7 +79,7 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
     if (canonical !== rawPath) return redirect(canonical);
   }
 
-  let match = resolve(manifest, pathname, routing);
+  let match = readOnly ? resolve(manifest, pathname, routing) : null;
   if (match?.redirect) return redirect(rawPath + "/");
 
   // Rewrites apply only when no file matches, as on Vercel, so a catch-all
@@ -71,6 +88,11 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
     for (const rule of routing.rewrites) {
       const params = matchRule(rule, ruleRequest);
       if (!params) continue;
+      if (isExternalDestination(rule.to)) {
+        const proxied = await proxy(request, rule.to, params, url, hostname, env);
+        return decorate(proxied, routing, ruleRequest, host.production);
+      }
+      if (!readOnly) return notAllowed();
       const destination = fillDestination(rule.to, params).split(/[?#]/)[0] as string;
       let decoded: string;
       try {
@@ -83,6 +105,8 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
       break;
     }
   }
+
+  if (!readOnly) return notAllowed();
 
   let status = 200;
   let file = match?.path;
@@ -124,6 +148,71 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
   const object = await env.BUCKET.get(blobKey(host.teamId, sha256));
   if (!object) return text("Deployment file is missing from storage", 500);
   return new Response(object.body, { status, headers });
+}
+
+/**
+ * Pass a request on to the site a rewrite names, and hand back its answer.
+ * The site comes only from the deployment's configuration; what the visitor
+ * sent can fill in the path and query, never the site.
+ */
+async function proxy(
+  request: Request,
+  to: string,
+  params: Record<string, string>,
+  url: URL,
+  hostname: string,
+  env: RouterEnv,
+): Promise<Response> {
+  if (request.headers.has(PROXY_MARK)) return text("This address is rewritten in a loop", 508);
+
+  const { origin, rest } = splitExternalDestination(to);
+  let target: URL;
+  try {
+    target = new URL(origin + fillDestination(rest, params));
+  } catch {
+    return text("Bad request", 400);
+  }
+  // Belt and braces: the checks at deploy time already guarantee this.
+  if (target.origin !== new URL(origin).origin) return text("Bad gateway", 502);
+  const targetHost = target.hostname.toLowerCase();
+  if (targetHost === hostname || targetHost === env.CONTROL_HOST?.trim().toLowerCase()) {
+    return text("This address is rewritten to a site it may not be sent to", 502);
+  }
+  // The visitor's query string goes along, unless the destination sets the same name.
+  for (const [name, value] of url.searchParams) {
+    if (!target.searchParams.has(name)) target.searchParams.append(name, value);
+  }
+
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  headers.set(PROXY_MARK, "1");
+  headers.set("x-forwarded-host", hostname);
+  headers.set("x-forwarded-proto", url.protocol.replace(":", ""));
+
+  const hasBody = request.method !== "GET" && request.method !== "HEAD" && request.body !== null;
+  try {
+    return await fetch(target, {
+      method: request.method,
+      headers,
+      body: hasBody ? request.body : undefined,
+      // A redirect from the other site is the visitor's to follow, not ours.
+      redirect: "manual",
+      ...(hasBody ? { duplex: "half" } : {}),
+    } as RequestInit);
+  } catch {
+    return text("The site this address is rewritten to could not be reached", 502);
+  }
+}
+
+/** Add the deployment's own header rules, and the preview marker, to a proxied answer. */
+function decorate(response: Response, routing: RoutingRules, ruleRequest: RuleRequest, production: boolean): Response {
+  const headers = new Headers(response.headers);
+  for (const rule of routing.headers) {
+    if (!matchRule(rule, ruleRequest)) continue;
+    for (const [name, value] of rule.headers) headers.set(name, value);
+  }
+  if (!production) headers.set("x-robots-tag", "noindex");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 /**

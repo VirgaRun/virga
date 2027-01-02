@@ -87,6 +87,7 @@ Add them to `virga.json` with the same names and syntax as in a `vercel.json`. I
 
 - **Redirects** run first. They are permanent (308) unless `"permanent": false` (307) or a `statusCode` is given. The visitor's query string is kept.
 - **Rewrites** apply only when no file matches the address, so the catch-all above serves a single-page app without hiding its assets.
+- **A rewrite to another site** is passed on to it: `{ "source": "/api/:path*", "destination": "https://api.example.com/:path*" }` sends `/api/users` to your backend and returns its answer, for any method. Cookies and headers the visitor sends go along, so point it only at a site you trust. The site itself must be written out in full: a captured value can fill in the path and the query, never the domain.
 - **Headers** are added to the files they match.
 - `cleanUrls` redirects `/about.html` to `/about`. `trailingSlash` redirects to the form with (`true`) or without (`false`) a final slash.
 - `has` and `missing` limit a rule by host, header, cookie or query parameter, as on Vercel.

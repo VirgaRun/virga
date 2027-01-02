@@ -249,11 +249,7 @@ describe("routing rules from vercel.json", () => {
     expect((await get("/about")).headers.get("x-seen")).toBeNull();
   });
 
-  it("reports skipped rules and rejects malformed ones", async () => {
-    const { warnings } = await deployWith("rules-warn", {
-      rewrites: [{ source: "/api/(.*)", destination: "https://api.example.com/$1" }],
-    });
-    expect(warnings).toHaveLength(1);
+  it("rejects malformed rules", async () => {
     const bad = await api(
       "/v1/deployments",
       json({
@@ -263,6 +259,166 @@ describe("routing rules from vercel.json", () => {
       }),
     );
     expect(bad.status).toBe(400);
+  });
+
+  describe("rewrites to another site", () => {
+    const seen: { url: string; method: string; headers: Headers; body: string }[] = [];
+    let answer: () => Response | Promise<Response> = () => new Response("ok");
+
+    afterAll(() => vi.unstubAllGlobals());
+
+    const SITE = { ...PAGES, "/api/static.json": '{"from":"file"}' };
+    const rules = {
+      rewrites: [
+        { source: "/api/:path*", destination: "https://backend.example/v1/:path*" },
+        { source: "/search", destination: "https://search.example:8443/find?engine=a&q=fixed" },
+        { source: "/app/(.*)", destination: "/index.html" },
+      ],
+      headers: [{ source: "/api/(.*)", headers: [{ key: "X-From-Rule", value: "yes" }] }],
+    };
+    let site: Awaited<ReturnType<typeof deployWith>>;
+    let base = "";
+    beforeAll(async () => {
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        seen.push({
+          url: request.url,
+          method: request.method,
+          headers: request.headers,
+          body: request.body ? await request.text() : "",
+        });
+        return answer();
+      });
+      site = await deployWith("rules-proxy", rules, SITE);
+      expect(site.warnings).toEqual([]);
+      const list = (await (await api("/v1/projects/rules-proxy")).json()) as { deployments: { url: string }[] };
+      base = list.deployments[0]?.url ?? "";
+    });
+    const send = (path: string, init: RequestInit = {}) => {
+      seen.length = 0;
+      return call(base + path, { token: "", redirect: "manual", ...init });
+    };
+
+    it("passes the request on and the answer back", async () => {
+      answer = () =>
+        new Response('{"id":7}', {
+          status: 201,
+          headers: { "content-type": "application/json", "set-cookie": "sid=abc; Path=/", "x-upstream": "1" },
+        });
+      const res = await send("/api/users/7?expand=teams", {
+        method: "POST",
+        body: '{"name":"Ada"}',
+        headers: { "content-type": "application/json", cookie: "theme=dark", authorization: "Bearer visitor" },
+      });
+      expect(res.status).toBe(201);
+      expect(await res.text()).toBe('{"id":7}');
+      expect(res.headers.get("set-cookie")).toContain("sid=abc");
+      expect(res.headers.get("x-upstream")).toBe("1");
+      // The deployment's own header rules and the preview marker still apply.
+      expect(res.headers.get("x-from-rule")).toBe("yes");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex");
+
+      expect(seen).toHaveLength(1);
+      const sent = seen[0];
+      expect(sent?.url).toBe("https://backend.example/v1/users/7?expand=teams");
+      expect(sent?.method).toBe("POST");
+      expect(sent?.body).toBe('{"name":"Ada"}');
+      expect(sent?.headers.get("cookie")).toBe("theme=dark");
+      expect(sent?.headers.get("authorization")).toBe("Bearer visitor");
+      expect(sent?.headers.get("x-forwarded-host")).toBe(new URL(base).hostname);
+      expect(sent?.headers.get("x-virga-proxied")).toBe("1");
+    });
+
+    it("keeps the destination's own query and port, and adds the visitor's", async () => {
+      answer = () => new Response("results");
+      expect(await (await send("/search?q=visitor&page=2")).text()).toBe("results");
+      expect(seen[0]?.url).toBe("https://search.example:8443/find?engine=a&q=fixed&page=2");
+    });
+
+    it("serves a file that exists rather than proxying, and still rewrites within the site", async () => {
+      const file = await send("/api/static.json");
+      expect(await file.text()).toBe('{"from":"file"}');
+      expect(seen).toHaveLength(0);
+      expect(await (await send("/app/anything")).text()).toBe(PAGES["/index.html"]);
+      expect(seen).toHaveLength(0);
+    });
+
+    it("never lets the visitor choose the site", async () => {
+      answer = () => new Response("ok");
+      for (const path of [
+        "/api/%2F%2Fevil.example/x",
+        "/api/..%2F..%2F@evil.example",
+        "/api/https:%2F%2Fevil.example",
+      ]) {
+        await send(path);
+        expect(seen).toHaveLength(1);
+        expect(new URL(seen[0]?.url ?? "").origin).toBe("https://backend.example");
+      }
+    });
+
+    it("hands a redirect from the other site to the visitor, and reports a site that is down", async () => {
+      answer = () => new Response(null, { status: 302, headers: { location: "https://backend.example/login" } });
+      const redirected = await send("/api/private");
+      expect(redirected.status).toBe(302);
+      expect(redirected.headers.get("location")).toBe("https://backend.example/login");
+
+      answer = () => {
+        throw new Error("connection refused");
+      };
+      expect((await send("/api/down")).status).toBe(502);
+    });
+
+    it("stops a loop, and refuses other methods where nothing is proxied", async () => {
+      answer = () => new Response("ok");
+      expect((await send("/api/x", { headers: { "x-virga-proxied": "1" } })).status).toBe(508);
+      expect(seen).toHaveLength(0);
+      // POST to a page, or to a rewrite within the site, is still refused.
+      expect((await send("/about", { method: "POST" })).status).toBe(405);
+      expect((await send("/app/x", { method: "DELETE" })).status).toBe(405);
+      expect(seen).toHaveLength(0);
+      // And a site with no rewrite to another site takes no other methods at all.
+      const plain = await deployWith("rules-plain", { cleanUrls: true });
+      expect((await plain.get("/about")).status).toBe(200);
+      const list = (await (await api("/v1/projects/rules-plain")).json()) as { deployments: { url: string }[] };
+      expect((await call(`${list.deployments[0]?.url}/about`, { token: "", method: "POST" })).status).toBe(405);
+    });
+
+    it("refuses to be pointed at the dashboard or at itself", async () => {
+      const control = await deployWith("rules-proxy-control", {
+        rewrites: [{ source: "/me", destination: `${CONTROL}/v1/me` }],
+      });
+      seen.length = 0;
+      expect((await control.get("/me")).status).toBe(502);
+      expect(seen).toHaveLength(0);
+    });
+
+    it("rejects destinations that are not a plain site name", async () => {
+      const attempt = (destination: string) =>
+        api(
+          "/v1/deployments",
+          json({
+            project: "rules-proxy-bad",
+            files: manifest(PAGES),
+            routing: { rewrites: [{ source: "/p/:host/:rest*", destination }] },
+          }),
+        );
+      for (const destination of [
+        "https://:host/:rest*",
+        "https://api.example.com:rest",
+        "https://user:pass@api.example.com/",
+        "https://127.0.0.1/",
+        "https://[::1]/",
+        "https://localhost/",
+        "https://db.internal/",
+        "https://printer.local/x",
+        "https://nodot/",
+        "ftp://files.example.com/",
+      ]) {
+        expect((await attempt(destination)).status, destination).toBe(400);
+      }
+      expect((await attempt("https://api.example.com/:rest*")).status).toBe(201);
+      expect((await attempt("http://api.example.com:8080")).status).toBe(201);
+    });
   });
 });
 
