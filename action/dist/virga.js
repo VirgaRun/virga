@@ -835,6 +835,11 @@ Usage
   virga env pull [file] [--environment <environment>]
                                               Write the variables to a file (default .env.local,
                                               default environment development)
+  virga protect [off|previews|all] [--project <name>]
+                                              Ask visitors for a password: on preview addresses,
+                                              or on every address. The password is read from
+                                              standard input, or asked for. Without an argument,
+                                              shows the current setting
   virga domains ls [--project <name>]         List a project's custom domains
   virga domains add <domain> [project]        Serve production on a domain of your own
   virga domains rm <domain> [--project <name>]
@@ -914,6 +919,9 @@ async function main() {
     case "domains":
     case "domain":
       return domains(rest, values.project);
+    case "protect":
+    case "protection":
+      return protect(rest[0], values.project);
     case "env":
       return env(rest, { project: values.project, environment: values.environment, yes: values.yes ?? false });
     case "rm":
@@ -1048,6 +1056,32 @@ async function readStandardInput() {
   let data = "";
   for await (const piece of process.stdin) data += piece;
   return data.replace(/\r?\n$/, "");
+}
+async function protect(mode, projectArg) {
+  const project = projectArg ?? (await resolveProject(".")).name ?? slugifyProjectName(basename(process.cwd()));
+  const client = new Client(await loadCredentials());
+  const path = `/v1/projects/${encodeURIComponent(project)}/protection`;
+  const describe2 = (now) => now === "all" ? "every address asks for the password" : now === "previews" ? "preview addresses ask for the password; production does not" : "no password is asked for";
+  if (mode === void 0) {
+    const { protection } = await client.request("GET", path);
+    return log(`Project "${project}": ${describe2(protection.mode)}.`);
+  }
+  if (mode !== "off" && mode !== "previews" && mode !== "all") {
+    throw new CliError("Use `virga protect previews`, `virga protect all` or `virga protect off`.");
+  }
+  let password;
+  if (mode !== "off") {
+    if (process.stdin.isTTY) {
+      const prompt = createInterface({ input: process.stdin, output: process.stderr });
+      password = await prompt.question("Password (leave empty to keep the current one): ");
+      prompt.close();
+    } else {
+      password = await readStandardInput();
+    }
+    if (password === "") password = void 0;
+  }
+  await client.request("PUT", path, { mode, ...password === void 0 ? {} : { password } });
+  log(`Project "${project}": ${describe2(mode)}. It can take a minute to reach every address.`);
 }
 async function env(args, opts) {
   const [action = "ls", first, second] = args;

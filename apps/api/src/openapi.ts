@@ -204,6 +204,58 @@ export const openapi = {
         },
       },
     },
+    "/v1/projects/{name}/protection": {
+      get: {
+        tags: ["Projects"],
+        summary: "Whether the project's deployments ask visitors for a password",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": json({ type: "object", required: ["protection"], properties: { protection: ref("Protection") } }),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+        },
+      },
+      put: {
+        tags: ["Projects"],
+        summary: "Turn password protection on or off, or change its password",
+        description:
+          'With "previews", every deployment address asks for the password, and the production address and custom domains do not. With "all", every address does. The password is stored only as a salted, stretched key. A change reaches visitors within about a minute.',
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["mode"],
+                properties: {
+                  mode: { type: "string", enum: ["off", "previews", "all"] },
+                  password: {
+                    type: "string",
+                    minLength: 8,
+                    maxLength: 200,
+                    description: "Required to turn protection on. Leave out to keep the password there is.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["protection", "hostnames"],
+            properties: {
+              protection: ref("Protection"),
+              hostnames: { type: "integer", description: "How many addresses were updated." },
+            },
+          }),
+          "400": error("The mode or the password is not valid."),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+        },
+      },
+    },
     "/v1/projects/{name}/env": {
       get: {
         tags: ["Projects"],
@@ -671,7 +723,13 @@ export const openapi = {
           productionUrl: { type: ["string", "null"] },
           git: { oneOf: [ref("GitMeta"), { type: "null" }] },
           productionDeploymentId: { type: ["string", "null"] },
+          protection: { type: "string", enum: ["off", "previews", "all"] },
         },
+      },
+      Protection: {
+        type: "object",
+        required: ["mode"],
+        properties: { mode: { type: "string", enum: ["off", "previews", "all"] } },
       },
       ManifestFile: {
         type: "object",

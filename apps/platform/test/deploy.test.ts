@@ -901,6 +901,192 @@ describe("team isolation", () => {
   });
 });
 
+describe("password protection", () => {
+  const PASSWORD = "correct horse battery";
+  const SITE = { "/index.html": "<h1>secret preview</h1>", "/app.js": "console.log('secret')" };
+  const protect = (project: string, body: unknown, token?: string) =>
+    api(`/v1/projects/${project}/protection`, { ...json(body), method: "PUT", token });
+  const visit = (url: string, init: RequestInit = {}) => call(url, { token: "", redirect: "manual", ...init });
+  const submit = (origin: string, password: string, next = "/") =>
+    visit(`${origin}/_virga/password`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ password, next }).toString(),
+    });
+  const cookieOf = (res: Response) => (res.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  async function deploy(project: string, target = "preview", site: Record<string, string> = SITE, routing?: object) {
+    const created = await api("/v1/deployments", json({ project, target, files: manifest(site), routing }));
+    const body = (await created.json()) as { deployment: { id: string }; missing: string[] };
+    for (const content of Object.values(site)) {
+      if (body.missing.includes(sha(content))) await upload(content);
+    }
+    const done = await api(`/v1/deployments/${body.deployment.id}/finalize`, { method: "POST" });
+    return ((await done.json()) as { deployment: { id: string; url: string; productionUrl: string | null } })
+      .deployment;
+  }
+
+  it("asks for the password on previews and lets the right one in", async () => {
+    const before = await deploy("guarded");
+    expect((await visit(`${before.url}/`)).status).toBe(200);
+
+    const set = await protect("guarded", { mode: "previews", password: PASSWORD });
+    expect(set.status).toBe(200);
+    expect(await set.json()).toMatchObject({ protection: { mode: "previews" }, hostnames: 1 });
+
+    // The deployment made before the setting is covered too, on every path.
+    for (const path of ["/", "/app.js", "/nothing-here"]) {
+      const res = await visit(before.url + path);
+      expect(res.status, path).toBe(401);
+      const page = await res.text();
+      expect(page).toContain("Password required");
+      expect(page).not.toContain("secret");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+
+    const wrong = await submit(before.url, "not the password", "/app.js");
+    expect(wrong.status).toBe(401);
+    expect(wrong.headers.get("set-cookie")).toBeNull();
+    expect(await wrong.text()).toContain("That password is not right");
+
+    const right = await submit(before.url, PASSWORD, "/app.js?x=1");
+    expect(right.status).toBe(303);
+    expect(right.headers.get("location")).toBe("/app.js?x=1");
+    const setCookie = right.headers.get("set-cookie") ?? "";
+    expect(setCookie).toMatch(/HttpOnly/);
+    expect(setCookie).toMatch(/Secure/);
+    expect(setCookie).toMatch(/SameSite=Lax/);
+    const cookie = cookieOf(right);
+    const inside = await visit(`${before.url}/`, { headers: { cookie } });
+    expect(inside.status).toBe(200);
+    expect(await inside.text()).toBe(SITE["/index.html"]);
+    expect(inside.headers.get("x-robots-tag")).toBe("noindex");
+
+    // A deployment made after the setting is covered, and the cookie of one
+    // address is of no use on another.
+    const after = await deploy("guarded", "preview", { ...SITE, "/new.txt": "newer" });
+    expect((await visit(`${after.url}/`)).status).toBe(401);
+    expect((await visit(`${after.url}/`, { headers: { cookie } })).status).toBe(401);
+    expect((await visit(`${before.url}/`, { headers: { cookie: "__virga_pw=forged" } })).status).toBe(401);
+  });
+
+  it("leaves production open with previews, and covers it with all", async () => {
+    const live = await deploy("guarded", "production");
+    const production = live.productionUrl as string;
+    expect((await api("/v1/projects/guarded/domains", json({ hostname: "guarded.example.org" }))).status).toBe(201);
+    expect((await visit(`${production}/`)).status).toBe(200);
+    expect((await visit("https://guarded.example.org/")).status).toBe(200);
+    // The same deployment by its own address is still a preview address.
+    expect((await visit(`${live.url}/`)).status).toBe(401);
+
+    // Changing what is covered keeps the password.
+    expect((await protect("guarded", { mode: "all" })).status).toBe(200);
+    expect((await visit(`${production}/`)).status).toBe(401);
+    expect((await visit("https://guarded.example.org/")).status).toBe(401);
+    const entered = await submit(production, PASSWORD);
+    expect(entered.status).toBe(303);
+    expect((await visit(`${production}/`, { headers: { cookie: cookieOf(entered) } })).status).toBe(200);
+
+    // Promoting and adding a domain keep the protection.
+    const older = await deploy("guarded");
+    expect((await api(`/v1/deployments/${older.id}/promote`, { method: "POST" })).status).toBe(200);
+    expect((await visit(`${production}/`)).status).toBe(401);
+    expect((await api("/v1/projects/guarded/domains", json({ hostname: "two.guarded.example.org" }))).status).toBe(201);
+    expect((await visit("https://two.guarded.example.org/")).status).toBe(401);
+
+    const detail = (await (await api("/v1/projects/guarded")).json()) as { project: { protection: string } };
+    expect(detail.project.protection).toBe("all");
+  });
+
+  it("ends every visit when the password changes, and opens up when turned off", async () => {
+    const list = (await (await api("/v1/projects/guarded")).json()) as { deployments: { url: string }[] };
+    const url = list.deployments[0]?.url as string;
+    const old = cookieOf(await submit(url, PASSWORD));
+    expect((await visit(`${url}/`, { headers: { cookie: old } })).status).toBe(200);
+
+    expect((await protect("guarded", { mode: "all", password: "a different password" })).status).toBe(200);
+    expect((await visit(`${url}/`, { headers: { cookie: old } })).status).toBe(401);
+    expect((await submit(url, PASSWORD)).status).toBe(401);
+    expect((await submit(url, "a different password")).status).toBe(303);
+
+    expect((await protect("guarded", { mode: "off" })).status).toBe(200);
+    expect((await visit(`${url}/`)).status).toBe(200);
+    expect(await (await api("/v1/projects/guarded/protection")).json()).toEqual({ protection: { mode: "off" } });
+    // Off forgets the password: turning it on again needs one.
+    expect((await protect("guarded", { mode: "previews" })).status).toBe(400);
+    const row = await env.DB.prepare("SELECT protection_mode, protection FROM projects WHERE name = 'guarded'").first();
+    expect(row).toEqual({ protection_mode: null, protection: null });
+  });
+
+  it("only ever sends the visitor back to a path on the same site", async () => {
+    const d = await deploy("guarded-next");
+    await protect("guarded-next", { mode: "previews", password: PASSWORD });
+    for (const next of ["//evil.example", "https://evil.example/", "/\\evil.example", "evil", "/_virga/password"]) {
+      const res = await submit(d.url, PASSWORD, next);
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location"), next).toBe("/");
+    }
+    // The form repeats where the visitor was going, safely.
+    const page = await (await visit(`${d.url}/a"><script>alert(1)</script>?q=1&r='2`)).text();
+    expect(page).not.toContain("<script>");
+    const next = /name="next" value="([^"]*)"/.exec(page)?.[1] ?? "";
+    expect(next.startsWith("/a")).toBe(true);
+    expect(next).toContain("?q=1&#38;r=");
+    expect(next).not.toMatch(/[<>']/);
+  });
+
+  it("keeps the access cookie from a site that requests are proxied to", async () => {
+    const seen: Headers[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Request(input, init).headers);
+      return new Response("upstream");
+    });
+    try {
+      const d = await deploy("guarded-proxy", "preview", SITE, {
+        rewrites: [{ source: "/api/:path*", destination: "https://backend.example/:path*" }],
+      });
+      await protect("guarded-proxy", { mode: "previews", password: PASSWORD });
+      // Without the password nothing is proxied at all, whatever the method.
+      expect((await visit(`${d.url}/api/users`, { method: "POST", body: "{}" })).status).toBe(401);
+      expect(seen).toHaveLength(0);
+      const cookie = cookieOf(await submit(d.url, PASSWORD));
+      const res = await visit(`${d.url}/api/users`, { headers: { cookie: `theme=dark; ${cookie}; sid=1` } });
+      expect(await res.text()).toBe("upstream");
+      expect(seen[0]?.get("cookie")).toBe("theme=dark; sid=1");
+      await visit(`${d.url}/api/users`, { headers: { cookie } });
+      expect(seen[1]?.has("cookie")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stores no password, checks the input, and is closed to other teams and workflow tokens", async () => {
+    await deploy("guarded-rules");
+    expect((await protect("guarded-rules", { mode: "previews" })).status).toBe(400);
+    expect((await protect("guarded-rules", { mode: "previews", password: "short" })).status).toBe(400);
+    expect((await protect("guarded-rules", { mode: "previews", password: "x".repeat(201) })).status).toBe(400);
+    expect((await protect("guarded-rules", { mode: "everything", password: PASSWORD })).status).toBe(400);
+    expect((await protect("guarded-rules", { mode: "previews", password: PASSWORD })).status).toBe(200);
+
+    const row = (await env.DB.prepare("SELECT protection FROM projects WHERE name = 'guarded-rules'").first()) as {
+      protection: string;
+    };
+    expect(row.protection).not.toContain(PASSWORD);
+    expect(Object.keys(JSON.parse(row.protection)).sort()).toEqual(["h", "i", "s"]);
+    const shown = await (await api("/v1/projects/guarded-rules/protection")).text();
+    expect(shown).toBe('{"protection":{"mode":"previews"}}');
+
+    expect((await protect("guarded-rules", { mode: "off" }, "vrg_not-a-real-token")).status).toBe(401);
+    await env.DB.prepare(
+      `INSERT INTO api_tokens (id, team_id, name, token_hash, created_at, expires_at, scope_project_id, scope_repo, scope_preview_only)
+       SELECT 'protscoped', team_id, 'scoped', ?, ?, ?, id, 'acme/guarded', 0 FROM projects WHERE name = 'guarded-rules'`,
+    )
+      .bind(sha("vrg_protscoped"), Date.now(), Date.now() + 600_000)
+      .run();
+    expect((await protect("guarded-rules", { mode: "off" }, "vrg_protscoped")).status).toBe(403);
+    expect((await api("/v1/projects/guarded-rules/protection", { token: "vrg_protscoped" })).status).toBe(403);
+  });
+});
+
 describe("the MCP server for AI agents", () => {
   const MCP = `${CONTROL}/v1/mcp`;
 

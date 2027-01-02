@@ -28,6 +28,7 @@ import { type Context, Hono } from "hono";
 import { countDeployment, deleteDeploymentRow, findMissing, pendingManifestKey, storeBlob, touchUnused } from "./blobs";
 import type { AppEnv } from "./env";
 import { addEnvRoutes } from "./envvars";
+import { addProtectionRoutes, hostRecord } from "./protection";
 import { chunk, HttpError, randomId, sha256Hex } from "./util";
 
 type Deployment = typeof deployments.$inferSelect;
@@ -244,7 +245,7 @@ projectRoutes.post("/:name/domains", async (c) => {
     throw new HttpError(409, `The domain ${hostname} is already in use.`);
   }
   if (project.productionDeploymentId) {
-    const record: HostRecord = { deploymentId: project.productionDeploymentId, teamId, production: true };
+    const record = hostRecord(project, project.productionDeploymentId, true);
     await c.env.ROUTES.put(hostKey(hostname), JSON.stringify(record));
   }
   return c.json({ domain: { hostname: row.hostname, createdAt: row.createdAt } }, 201);
@@ -296,6 +297,8 @@ projectRoutes.get("/:name", async (c) => {
       createdAt: project.createdAt,
       productionDeploymentId: project.productionDeploymentId,
       productionUrl: project.productionDeploymentId && domain ? urlFor(c, `${project.name}.${domain}`) : null,
+      /** Password protection: "off", "previews" or "all". */
+      protection: project.protectionMode ?? "off",
     },
     deployments: rows.map((d) => present(c, d, project)),
     domains: (
@@ -448,14 +451,13 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
   // Manifest first, hostnames second: a hostname must never point at a
   // deployment whose manifest is not there yet.
   await c.env.ROUTES.put(manifestKey(deployment.id), packDeployment(stored));
-  const record = (production: boolean): string =>
-    JSON.stringify({ deploymentId: deployment.id, teamId, production } satisfies HostRecord);
+  const record = (production: boolean): string => JSON.stringify(hostRecord(project, deployment.id, production));
   await c.env.ROUTES.put(hostKey(deployment.hostname), record(false));
 
   const readyAt = Date.now();
   if (deployment.target === "production") {
     await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), record(true));
-    await pointDomains(c, project.id, { deploymentId: deployment.id, teamId, production: true });
+    await pointDomains(c, project.id, hostRecord(project, deployment.id, true));
     await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
   }
   await db.update(deployments).set({ status: "ready", readyAt }).where(eq(deployments.id, deployment.id));
@@ -519,7 +521,7 @@ deploymentRoutes.post("/:id/promote", async (c) => {
     throw new HttpError(409, "Only a ready deployment can be promoted to production.");
   }
 
-  const record: HostRecord = { deploymentId: deployment.id, teamId, production: true };
+  const record = hostRecord(project, deployment.id, true);
   await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), JSON.stringify(record));
   await pointDomains(c, project.id, record);
   await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
@@ -529,6 +531,7 @@ deploymentRoutes.post("/:id/promote", async (c) => {
 });
 
 addEnvRoutes(projectRoutes, findProject);
+addProtectionRoutes(projectRoutes, findProject);
 
 export const blobRoutes = new Hono<AppEnv>();
 

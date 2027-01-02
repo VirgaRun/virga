@@ -179,6 +179,26 @@ const TOOLS: Tool[] = [
       api("DELETE", `/v1/projects/${seg(args.project, "project")}/domains/${seg(args.domain, "domain")}`),
   },
   {
+    name: "set_protection",
+    title: "Set password protection",
+    description:
+      'Ask visitors for a password before they see the project\'s deployments. "previews" covers every deployment address and leaves the production address and custom domains open; "all" covers every address; "off" removes it. A password of at least 8 characters is needed to turn it on.',
+    inputSchema: object(
+      {
+        project: PROJECT,
+        mode: { type: "string", enum: ["off", "previews", "all"] },
+        password: str("Leave out to keep the current password."),
+      },
+      ["project", "mode"],
+    ),
+    annotations: { idempotentHint: true },
+    run: (args, api) =>
+      api("PUT", `/v1/projects/${seg(args.project, "project")}/protection`, {
+        mode: text(args.mode, "mode"),
+        ...(typeof args.password === "string" ? { password: args.password } : {}),
+      }),
+  },
+  {
     name: "list_env",
     title: "List environment variables",
     description: "The names of a project's environment variables and where each applies. Values are never returned.",

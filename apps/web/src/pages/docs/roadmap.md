@@ -32,7 +32,7 @@ The goal is the everyday Vercel workflow as open-source software on Cloudflare. 
 - Custom domains with automatic certificates
 - Incremental regeneration and cache purging
 - Image optimisation, cron jobs, middleware
-- Password-protected previews
+- [Password-protected previews](/docs/password-protection/) (works today); a bypass for automated checks, and a limit on password attempts
 
 ## 5. Platform
 

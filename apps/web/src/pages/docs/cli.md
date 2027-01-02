@@ -175,6 +175,16 @@ virga domains rm example.com --project my-site
 
 The domain follows production: promoting or rolling back changes what it serves. On your own install the domain must also reach the Virga Worker; see [Self-hosting](/docs/self-hosting/#custom-domains).
 
+## Password protection
+
+```sh
+virga protect previews    # preview addresses ask for a password
+virga protect all         # so do production and custom domains
+virga protect off
+```
+
+The password is asked for, or read from standard input. See [Password protection](/docs/password-protection/).
+
 ## Other commands
 
 ```sh

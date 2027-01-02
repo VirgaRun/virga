@@ -47,6 +47,7 @@ The server uses the streamable HTTP transport. It does not need sessions or a se
 | `remove_deployment`                           | Remove one deployment                                               |
 | `add_domain`, `remove_domain`                 | Custom domains of a project                                         |
 | `list_env`, `set_env`, `remove_env`           | Environment variables. Values can be set, and are never returned    |
+| `set_protection`                              | Ask visitors for a password, on previews or on every address        |
 | `connect_repository`, `disconnect_repository` | Let a GitHub repository's workflows deploy without a stored token   |
 
 `deploy_site` takes at most 200 files and 2 MB in all. It is for a site the agent writes itself. For a real project, have the agent build it and run the [command line tool](/docs/cli/), which has no such limit.

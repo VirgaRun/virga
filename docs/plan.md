@@ -27,7 +27,7 @@
 1. Foundations: both repos, monorepo scaffold, auth, D1 schema, dashboard shell, website landing page and docs skeleton, one-click "Deploy to Cloudflare" for the control plane itself.
 2. Core deploy loop: `virga deploy` CLI, GitHub App, build pipeline, preview deploy per PR, production on main, env vars, build and runtime logs, rollback.
 3. Frameworks: Next.js through OpenNext, then Astro, SvelteKit, Remix/React Router, Nuxt, and plain static; `vercel.json` compatibility for easy migration.
-4. Edge features: custom domains, ISR and cache purge, image optimization (Cloudflare Images), cron jobs, middleware, password-protected previews.
+4. Edge features: custom domains, ISR and cache purge, image optimization (Cloudflare Images), cron jobs, middleware, password-protected previews (done early, decision record 0015).
 5. Platform: teams and roles, web analytics, speed insights, log drains, storage products (KV, R2 as Blob, D1, Postgres via Hyperdrive), edge config and flags, firewall rules, AI gateway.
 6. Cloud launch: plans and billing, metering, free-tier limits, abuse detection, status page, docs and a Vercel import tool.
 
