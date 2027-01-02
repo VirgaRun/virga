@@ -1,7 +1,7 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, createSign, generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getPlatformProxy } from "wrangler";
 import worker, { type Env, isDeploymentHost } from "../src/index";
 
@@ -348,6 +348,119 @@ describe("removing deployments and projects", () => {
     // The name and the domain can be used again.
     await deploySite("remove-b", "production", { "/index.html": "<h1>remove b again</h1>" });
     expect((await api("/v1/projects/remove-b/domains", json({ hostname: "remove.customer.test" }))).status).toBe(201);
+  });
+});
+
+describe("deploying from GitHub Actions without a stored token", () => {
+  const ISSUER = "https://token.actions.githubusercontent.com";
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const other = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key", alg: "RS256", use: "sig" };
+  const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const now = () => Math.floor(Date.now() / 1000);
+
+  function identity(claims: object = {}, key = privateKey, header: object = {}) {
+    const head = b64({ alg: "RS256", typ: "JWT", kid: "test-key", ...header });
+    const body = b64({
+      iss: ISSUER,
+      aud: CONTROL,
+      exp: now() + 300,
+      nbf: now() - 10,
+      repository: "Acme/Site",
+      sha: "d".repeat(40),
+      ref: "refs/heads/main",
+      ...claims,
+    });
+    const signature = createSign("RSA-SHA256").update(`${head}.${body}`).sign(key).toString("base64url");
+    return `${head}.${body}.${signature}`;
+  }
+
+  const exchange = (token: string, project = "oidc-site") =>
+    api("/v1/auth/github-actions", { ...json({ token, project }), token: "" });
+
+  beforeAll(async () => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input) === `${ISSUER}/.well-known/jwks`) return Response.json({ keys: [jwk] });
+      throw new Error(`unexpected fetch in test: ${String(input)}`);
+    });
+    expect((await api("/v1/projects", json({ name: "oidc-site" }))).status).toBe(201);
+    expect((await api("/v1/projects", json({ name: "oidc-other" }))).status).toBe(201);
+    expect((await api("/v1/projects/oidc-site/repositories", json({ repo: "acme/site" }))).status).toBe(201);
+  });
+  afterAll(() => vi.unstubAllGlobals());
+
+  it("refuses tokens that are forged, expired, for another server, or from an unconnected repository", async () => {
+    expect((await exchange(identity({}, other.privateKey))).status).toBe(401);
+    expect((await exchange(identity({ exp: now() - 600 }))).status).toBe(401);
+    expect((await exchange(identity({ aud: "https://elsewhere.example" }))).status).toBe(401);
+    expect((await exchange(identity({ iss: "https://evil.example" }))).status).toBe(401);
+    expect((await exchange(identity({}, privateKey, { alg: "none" }))).status).toBe(401);
+    expect((await exchange(identity({}, privateKey, { kid: "unknown" }))).status).toBe(401);
+    expect((await exchange("not.a.jwt")).status).toBe(401);
+    expect((await exchange(identity({ repository: "mallory/site" }))).status).toBe(403);
+    // Same answer whether the project exists or not.
+    expect((await exchange(identity(), "oidc-other")).status).toBe(403);
+    expect((await exchange(identity(), "no-such-project")).status).toBe(403);
+  });
+
+  it("issues a token that deploys to its project and does nothing else", async () => {
+    const res = await exchange(identity());
+    expect(res.status).toBe(201);
+    const { token, expiresAt } = (await res.json()) as { token: string; expiresAt: number };
+    expect(expiresAt - Date.now()).toBeLessThanOrEqual(15 * 60 * 1000);
+
+    const page = { "/index.html": "<h1>deployed with an identity token</h1>" };
+    const git = { repo: "acme/site", sha: "d".repeat(40), ref: "main" };
+    const create = (project: string, extra: object = {}) =>
+      api("/v1/deployments", { ...json({ project, target: "production", files: manifest(page), ...extra }), token });
+
+    const created = await create("oidc-site", { git });
+    expect(created.status).toBe(201);
+    const { deployment } = (await created.json()) as { deployment: { id: string } };
+    expect((await upload(page["/index.html"], token)).status).toBe(201);
+    const done = await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST", token });
+    expect(done.status).toBe(200);
+    const live = ((await done.json()) as { deployment: { productionUrl: string } }).deployment.productionUrl;
+    expect(await (await call(live + "/", { token: "" })).text()).toBe(page["/index.html"]);
+
+    // Another project, a new project, or a repository it was not issued to: refused.
+    expect((await create("oidc-other")).status).toBe(403);
+    expect((await create("oidc-brand-new")).status).toBe(403);
+    expect((await api("/v1/projects/oidc-brand-new")).status).toBe(404);
+    expect((await create("oidc-site", { git: { ...git, repo: "mallory/site" } })).status).toBe(400);
+
+    // Everything that is not deploying: refused.
+    expect((await api("/v1/projects", { token })).status).toBe(403);
+    expect((await api("/v1/tokens", { token })).status).toBe(403);
+    expect((await api("/v1/tokens", { ...json({ name: "escalate" }), token })).status).toBe(403);
+    expect((await api("/v1/projects/oidc-site", { method: "DELETE", token })).status).toBe(403);
+    expect(
+      (await api("/v1/projects/oidc-site/domains", { ...json({ hostname: "x.customer.test" }), token })).status,
+    ).toBe(403);
+    expect((await api(`/v1/deployments/${deployment.id}/promote`, { method: "POST", token })).status).toBe(403);
+    expect((await api("/v1/projects/oidc-other", { token })).status).toBe(404);
+    expect((await api("/v1/projects/oidc-site", { token })).status).toBe(200);
+
+    // Not shown among the team's own tokens.
+    const listed = (await (await api("/v1/tokens")).json()) as { tokens: { name: string }[] };
+    expect(listed.tokens.some((t) => t.name.startsWith("GitHub Actions"))).toBe(false);
+  });
+
+  it("stops working when the repository is disconnected, and when it expires", async () => {
+    const first = ((await (await exchange(identity())).json()) as { token: string }).token;
+    expect((await api("/v1/projects/oidc-site", { token: first })).status).toBe(200);
+    expect((await api("/v1/projects/oidc-site/repositories?repo=Acme/Site", { method: "DELETE" })).status).toBe(200);
+    expect((await api("/v1/projects/oidc-site", { token: first })).status).toBe(401);
+    expect((await exchange(identity())).status).toBe(403);
+
+    expect((await api("/v1/projects/oidc-site/repositories", json({ repo: "acme/site" }))).status).toBe(201);
+    const second = ((await (await exchange(identity())).json()) as { token: string }).token;
+    vi.useFakeTimers({ now: Date.now() + 16 * 60 * 1000, toFake: ["Date"] });
+    try {
+      expect((await api("/v1/projects/oidc-site", { token: second })).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

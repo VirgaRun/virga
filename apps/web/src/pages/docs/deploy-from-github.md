@@ -11,10 +11,15 @@ The build runs in GitHub Actions, in your own repository, with whatever commands
 
 ## Set it up
 
-1. In your Virga dashboard, open **Tokens** and create a token.
-2. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add:
-   - a secret `VIRGA_TOKEN` with the token
-   - a variable `VIRGA_API_URL` with your dashboard address, for example `https://virga.example.com`
+1. Connect the repository to a project. From your terminal:
+
+   ```sh
+   virga git connect your-name/your-repo --project my-site
+   ```
+
+   or in the dashboard, under the project's **Settings → GitHub Repositories**.
+
+2. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables** and add a variable `VIRGA_API_URL` with your dashboard address, for example `https://virga.example.com`.
 3. Add `.github/workflows/deploy.yml`:
 
 ```yaml
@@ -26,6 +31,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # lets the workflow prove which repository it is
   pull-requests: write # for the comment with the preview address
   deployments: write # to show the deployment on GitHub
 
@@ -41,10 +47,15 @@ jobs:
       - uses: VirgaRun/virga/action@main
         with:
           api-url: ${{ vars.VIRGA_API_URL }}
-          token: ${{ secrets.VIRGA_TOKEN }}
           project: my-site
           directory: dist
 ```
+
+There is no secret to store. On each run GitHub signs a statement of which repository the workflow belongs to; Virga checks it and hands back access that lasts fifteen minutes and covers this one project.
+
+### With a token instead
+
+If you would rather not connect the repository, create a token in the dashboard under **Tokens**, store it as a repository secret `VIRGA_TOKEN`, and pass it to the action with `token: ${{ secrets.VIRGA_TOKEN }}`. A token does not expire and can do anything your team can, so prefer connecting.
 
 Leave out the build line for a site that needs no build, and `directory` if your `virga.json` or `vercel.json` already names the output directory.
 
@@ -72,11 +83,12 @@ Outputs: `url`, and `production` (`true` or `false`).
 
 ## Pull requests from forks
 
-GitHub does not give secrets to workflows started by a pull request from a fork, so those are not deployed. That is the safe default: the token can deploy to your server.
+GitHub gives neither secrets nor a usable identity to workflows started by a pull request from a fork, so those are not deployed. That is the safe default.
 
 ## What is not here yet
 
-- Setting this up from the dashboard by picking a repository. Today you add the workflow file yourself.
+- Adding the workflow file for you. Today you connect the repository and add the file yourself.
+- Limiting a connected repository to one branch. Use GitHub's branch protection for production.
 - Builds that run on Virga's side instead of in GitHub Actions.
 
 Pin the action to a commit hash instead of `@main` if you want updates only when you choose them.

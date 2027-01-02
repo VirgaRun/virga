@@ -29,6 +29,10 @@ export interface Principal {
   teamId: string;
   userId: string | null;
   via: "bootstrap" | "token" | "session";
+  /** Set for a token that may only deploy to this one project. */
+  scopeProjectId?: string;
+  /** The repository such a token was issued to, as verified by GitHub. */
+  scopeRepo?: string;
 }
 
 export type AppEnv = {

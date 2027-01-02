@@ -2,6 +2,7 @@ import {
   isSha256,
   MAX_FILE_SIZE_BYTES,
   type ManifestFile,
+  normalizeGitRepo,
   parseGitMeta,
   parseManifest,
   parseRouting,
@@ -9,6 +10,7 @@ import {
   validateProjectName,
 } from "@virga/config";
 import {
+  apiTokens,
   blobKey,
   blobs,
   type Db,
@@ -18,6 +20,7 @@ import {
   hostKey,
   manifestKey,
   packDeployment,
+  projectRepositories,
   projects,
   type StoredManifest,
   unpackDeployment,
@@ -90,14 +93,83 @@ async function pointDomains(c: Context<AppEnv>, projectId: string, record: HostR
 }
 
 async function findProject(c: Context<AppEnv>) {
+  const principal = c.get("principal");
   const project = await c.get("db").query.projects.findFirst({
-    where: and(eq(projects.name, c.req.param("name") ?? ""), eq(projects.teamId, c.get("principal").teamId)),
+    where: and(eq(projects.name, c.req.param("name") ?? ""), eq(projects.teamId, principal.teamId)),
   });
-  if (!project) throw new HttpError(404, "Project not found.");
+  // A project-scoped token sees its own project and nothing else.
+  if (!project || (principal.scopeProjectId && principal.scopeProjectId !== project.id)) {
+    throw new HttpError(404, "Project not found.");
+  }
   return project;
 }
 
+/** Refuse a project-scoped token that reaches for a deployment of another project. */
+function checkScope(c: Context<AppEnv>, projectId: string): void {
+  const scope = c.get("principal").scopeProjectId;
+  if (scope && scope !== projectId) throw new HttpError(404, "Deployment not found.");
+}
+
 export const projectRoutes = new Hono<AppEnv>();
+
+// Create an empty project, to connect a repository or add a domain before the
+// first deploy. Deploying to a new name creates the project too.
+projectRoutes.post("/", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+  const name = body?.name;
+  if (typeof name !== "string") throw new HttpError(400, "name is required.");
+  const nameError = validateProjectName(name);
+  if (nameError) throw new HttpError(400, nameError);
+  const deploy = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  if (deploy && `${name}.${deploy}` === c.env.CONTROL_HOST?.trim().toLowerCase()) {
+    throw new HttpError(400, `"${name}" is reserved on this server.`);
+  }
+  const db = c.get("db");
+  const { teamId } = c.get("principal");
+  const created = await db
+    .insert(projects)
+    .values({ id: randomId(), teamId, name, createdAt: Date.now() })
+    .onConflictDoNothing()
+    .returning();
+  if (created.length === 0) throw new HttpError(409, `The project name "${name}" is already taken.`);
+  const project = created[0] as typeof projects.$inferSelect;
+  return c.json(
+    { project: { id: project.id, name: project.name, createdAt: project.createdAt, productionUrl: null } },
+    201,
+  );
+});
+
+// Let the workflows of a GitHub repository deploy to this project without a
+// stored token. This grants that repository access to this project only; it
+// claims nothing about who owns the repository.
+projectRoutes.post("/:name/repositories", async (c) => {
+  const project = await findProject(c);
+  const body = (await c.req.json().catch(() => null)) as { repo?: unknown } | null;
+  const repo = normalizeGitRepo(body?.repo);
+  if (!repo) throw new HttpError(400, 'Give the repository as "owner/name".');
+  const createdAt = Date.now();
+  await c
+    .get("db")
+    .insert(projectRepositories)
+    .values({ projectId: project.id, repo, teamId: project.teamId, createdAt })
+    .onConflictDoNothing();
+  return c.json({ repository: { repo } }, 201);
+});
+
+projectRoutes.delete("/:name/repositories", async (c) => {
+  const project = await findProject(c);
+  const repo = normalizeGitRepo(c.req.query("repo"));
+  if (!repo) throw new HttpError(400, 'Give the repository as "?repo=owner/name".');
+  const db = c.get("db");
+  const removed = await db
+    .delete(projectRepositories)
+    .where(and(eq(projectRepositories.projectId, project.id), eq(projectRepositories.repo, repo)))
+    .returning();
+  if (removed.length === 0) throw new HttpError(404, "That repository is not connected to this project.");
+  // Tokens already issued to its workflows stop working now, not in fifteen minutes.
+  await db.delete(apiTokens).where(and(eq(apiTokens.scopeProjectId, project.id), eq(apiTokens.scopeRepo, repo)));
+  return c.json({ ok: true });
+});
 
 // Remove a project with everything that serves it. Stop serving first, then
 // delete the rows; the project's name becomes free again.
@@ -118,7 +190,8 @@ projectRoutes.delete("/:name", async (c) => {
   ];
   for (const group of chunk(keys, 25)) await Promise.all(group.map((key) => c.env.ROUTES.delete(key)));
   await Promise.all(deploymentRows.map((row) => c.env.BUCKET.delete(pendingManifestKey(row.id))));
-  // Deployments and domains go with the project (ON DELETE CASCADE).
+  await db.delete(apiTokens).where(eq(apiTokens.scopeProjectId, project.id));
+  // Deployments, domains and connected repositories go with the project (ON DELETE CASCADE).
   await db.delete(projects).where(eq(projects.id, project.id));
   return c.json({ ok: true });
 });
@@ -199,10 +272,7 @@ projectRoutes.get("/", async (c) => {
 
 projectRoutes.get("/:name", async (c) => {
   const db = c.get("db");
-  const project = await db.query.projects.findFirst({
-    where: and(eq(projects.name, c.req.param("name")), eq(projects.teamId, c.get("principal").teamId)),
-  });
-  if (!project) throw new HttpError(404, "Project not found.");
+  const project = await findProject(c);
   const rows = await db.query.deployments.findMany({
     where: eq(deployments.projectId, project.id),
     orderBy: desc(deployments.createdAt),
@@ -221,6 +291,12 @@ projectRoutes.get("/:name", async (c) => {
     domains: (
       await db.query.domains.findMany({ where: eq(domains.projectId, project.id), orderBy: domains.hostname })
     ).map((row) => ({ hostname: row.hostname, createdAt: row.createdAt })),
+    repositories: (
+      await db.query.projectRepositories.findMany({
+        where: eq(projectRepositories.projectId, project.id),
+        orderBy: projectRepositories.repo,
+      })
+    ).map((row) => ({ repo: row.repo, createdAt: row.createdAt })),
   });
 });
 
@@ -257,10 +333,21 @@ deploymentRoutes.post("/", async (c) => {
   const parsedRouting = parseRouting(body.routing);
   if ("error" in parsedRouting) throw new HttpError(400, parsedRouting.error);
 
-  await db.insert(projects).values({ id: randomId(), teamId, name, createdAt: Date.now() }).onConflictDoNothing();
+  const principal = c.get("principal");
+  // A project-scoped token never creates a project: it deploys to its own or not at all.
+  if (!principal.scopeProjectId) {
+    await db.insert(projects).values({ id: randomId(), teamId, name, createdAt: Date.now() }).onConflictDoNothing();
+  }
   const project = await db.query.projects.findFirst({ where: eq(projects.name, name) });
+  if (principal.scopeProjectId && project?.id !== principal.scopeProjectId) {
+    throw new HttpError(403, "This token can only deploy to its own project.");
+  }
   if (!project || project.teamId !== teamId) {
     throw new HttpError(409, `The project name "${name}" is already taken.`);
+  }
+  // GitHub vouched for the repository; do not let the client say otherwise.
+  if (principal.scopeRepo && git && git.repo.toLowerCase() !== principal.scopeRepo) {
+    throw new HttpError(400, "git.repo does not match the repository this token was issued to.");
   }
 
   const id = randomId(10);
@@ -304,6 +391,7 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
     where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, teamId)),
   });
   if (!deployment) throw new HttpError(404, "Deployment not found.");
+  checkScope(c, deployment.projectId);
   const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
   if (!project) throw new HttpError(404, "Deployment not found.");
   if (deployment.status === "ready") return c.json({ deployment: present(c, deployment, project) });
@@ -350,6 +438,7 @@ deploymentRoutes.get("/:id", async (c) => {
     where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, c.get("principal").teamId)),
   });
   if (!deployment) throw new HttpError(404, "Deployment not found.");
+  checkScope(c, deployment.projectId);
   const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
   if (!project) throw new HttpError(404, "Deployment not found.");
   return c.json({ deployment: present(c, deployment, project) });
@@ -367,6 +456,7 @@ deploymentRoutes.delete("/:id", async (c) => {
     where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, teamId)),
   });
   if (!deployment) throw new HttpError(404, "Deployment not found.");
+  checkScope(c, deployment.projectId);
   const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
   if (project?.productionDeploymentId === deployment.id) {
     throw new HttpError(409, "This is the production deployment. Promote another deployment first.");
@@ -386,6 +476,7 @@ deploymentRoutes.post("/:id/promote", async (c) => {
     where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, teamId)),
   });
   if (!deployment) throw new HttpError(404, "Deployment not found.");
+  checkScope(c, deployment.projectId);
   const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
   if (!project) throw new HttpError(404, "Deployment not found.");
   if (deployment.status !== "ready") {

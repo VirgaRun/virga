@@ -4,7 +4,14 @@ import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { slugifyProjectName, validateProjectName } from "@virga/config";
 import { Client, type DeploymentInfo } from "./client";
-import { CliError, clearCredentials, loadCredentials, normalizeApiUrl, saveCredentials } from "./credentials";
+import {
+  actionsCredentials,
+  CliError,
+  clearCredentials,
+  loadCredentials,
+  normalizeApiUrl,
+  saveCredentials,
+} from "./credentials";
 import { collectFiles } from "./files";
 import { gitMetaFromEnv } from "./git";
 import { deploymentIdFrom } from "./ids";
@@ -20,7 +27,12 @@ Usage
   virga promote <deployment>                  Make a deployment the production one
                                               (takes a deployment id or URL)
   virga rm <deployment> [--yes]               Remove a deployment (id or URL)
+  virga project add <name>                    Create an empty project
   virga project rm <name> [--yes]             Remove a project and everything in it
+  virga git connect <owner/repo> [--project <name>]
+                                              Let that GitHub repository's workflows deploy
+                                              to the project without a stored token
+  virga git disconnect <owner/repo> [--project <name>]
   virga rollback [deployment]                 Go back to the previous production
                                               deployment, or to the one given
   virga domains ls [--project <name>]         List a project's custom domains
@@ -91,7 +103,10 @@ async function main(): Promise<void> {
     case "project":
       if (rest[0] === "ls" || rest[0] === "list") return listProjects();
       if (rest[0] === "rm" || rest[0] === "remove") return removeProject(rest[1], values.yes ?? false);
-      throw new CliError("Use `virga project ls` or `virga project rm <name>`.");
+      if (rest[0] === "add") return addProject(rest[1]);
+      throw new CliError("Use `virga project ls`, `virga project add <name>` or `virga project rm <name>`.");
+    case "git":
+      return git(rest, values.project);
     case "deployments":
     case "ls":
     case "list":
@@ -208,6 +223,33 @@ async function removeProject(name: string | undefined, yes: boolean): Promise<vo
   log(`Removed project "${name}".`);
 }
 
+async function addProject(name: string | undefined): Promise<void> {
+  if (!name) throw new CliError("Give the project a name: virga project add <name>");
+  const nameError = validateProjectName(name);
+  if (nameError) throw new CliError(nameError);
+  await new Client(await loadCredentials()).request("POST", "/v1/projects", { name });
+  log(`Created project "${name}".`);
+}
+
+async function git(args: string[], projectArg: string | undefined): Promise<void> {
+  const [action, repo] = args;
+  if ((action !== "connect" && action !== "disconnect") || !repo) {
+    throw new CliError("Use `virga git connect <owner/repo>` or `virga git disconnect <owner/repo>`.");
+  }
+  const project = projectArg ?? (await resolveProject(".")).name ?? slugifyProjectName(basename(process.cwd()));
+  const client = new Client(await loadCredentials());
+  const base = `/v1/projects/${encodeURIComponent(project)}/repositories`;
+  if (action === "disconnect") {
+    await client.request("DELETE", `${base}?repo=${encodeURIComponent(repo)}`);
+    return log(`Workflows in ${repo} can no longer deploy to "${project}".`);
+  }
+  // Connecting is often the first thing done for a project, so create it if needed.
+  await client.request("POST", "/v1/projects", { name: project }).catch(() => undefined);
+  await client.request("POST", base, { repo });
+  log(`Workflows in ${repo} can now deploy to "${project}" without a token.`);
+  log("The job needs `permissions: id-token: write`. See https://virga.run/docs/deploy-from-github/");
+}
+
 async function domains(args: string[], projectArg: string | undefined): Promise<void> {
   const [action = "ls", hostname, projectPositional] = args;
   const project =
@@ -264,7 +306,8 @@ async function deploy(dirArg: string | undefined, projectArg: string | undefined
   const nameError = validateProjectName(project);
   if (nameError) throw new CliError(`${nameError} Set one with --project or "name" in virga.json.`);
 
-  const client = new Client(await loadCredentials());
+  // In GitHub Actions a connected repository needs no stored token.
+  const client = new Client((await actionsCredentials(project)) ?? (await loadCredentials()));
   const files = await collectFiles(root);
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
   log(`Deploying ${files.length} files (${formatBytes(totalSize)}) from ${root} to project "${project}"`);

@@ -31,4 +31,6 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - A Settings tab per project in the dashboard, with domains and project deletion
 - `has` and `missing` conditions on redirects, rewrites and headers
 - The GitHub Action records a GitHub deployment, so pull requests show a "View deployment" button
+- GitHub Actions can deploy with no stored token: connect a repository to a project (`virga git connect`) and the workflow proves its identity to get fifteen minutes of access to that project only
+- `virga project add`
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview
