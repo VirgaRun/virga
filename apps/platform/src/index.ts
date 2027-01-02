@@ -1,4 +1,4 @@
-import { type ApiEnv, createApi } from "@virga/api";
+import { type ApiEnv, collectGarbage, createApi } from "@virga/api";
 import { handleDeploymentRequest } from "@virga/router";
 
 export interface Env extends ApiEnv {
@@ -38,5 +38,14 @@ export default {
       return api.fetch(request, env, ctx);
     }
     return env.ASSETS.fetch(request);
+  },
+
+  /** Hourly: delete stored files that no deployment uses any more. */
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      collectGarbage(env).then((report) => {
+        if (report.counted + report.expired + report.collected > 0) console.log("clean-up", JSON.stringify(report));
+      }),
+    );
   },
 };

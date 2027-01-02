@@ -12,9 +12,6 @@ import {
 } from "@virga/config";
 import {
   apiTokens,
-  blobKey,
-  blobs,
-  type Db,
   deployments,
   domains,
   type HostRecord,
@@ -26,15 +23,15 @@ import {
   type StoredManifest,
   unpackDeployment,
 } from "@virga/db";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import { countDeployment, deleteDeploymentRow, findMissing, pendingManifestKey, storeBlob, touchUnused } from "./blobs";
 import type { AppEnv } from "./env";
 import { chunk, HttpError, randomId, sha256Hex } from "./util";
 
 type Deployment = typeof deployments.$inferSelect;
 
 /** Manifest of a deployment that is still uploading. R2 is strongly consistent; KV is not. */
-const pendingManifestKey = (deploymentId: string) => `manifests/${deploymentId}.json`;
 
 function deployDomain(c: Context<AppEnv>): string {
   const domain = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
@@ -71,20 +68,6 @@ function present(c: Context<AppEnv>, d: Deployment, project: ProjectRef) {
     /** Where the files came from, as reported by whoever deployed. Not verified. */
     git: d.gitRepo && d.gitSha && d.gitRef ? { repo: d.gitRepo, sha: d.gitSha, ref: d.gitRef } : null,
   };
-}
-
-/** Which of these hashes has the team not uploaded yet? */
-async function findMissing(db: Db, teamId: string, hashes: string[]): Promise<string[]> {
-  const have = new Set<string>();
-  // D1 allows 100 bound parameters per statement.
-  for (const group of chunk(hashes, 90)) {
-    const rows = await db
-      .select({ sha256: blobs.sha256 })
-      .from(blobs)
-      .where(and(eq(blobs.teamId, teamId), inArray(blobs.sha256, group)));
-    for (const row of rows) have.add(row.sha256);
-  }
-  return hashes.filter((h) => !have.has(h));
 }
 
 /** Point every custom domain of a project at a deployment. */
@@ -200,15 +183,22 @@ projectRoutes.delete("/:name", async (c) => {
     db.query.domains.findMany({ where: eq(domains.projectId, project.id) }),
   ]);
   const deploy = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
-  const keys = [
+  const remove = async (keys: string[]) => {
+    for (const group of chunk(keys, 25)) await Promise.all(group.map((key) => c.env.ROUTES.delete(key)));
+  };
+  // Hostnames first, so nothing points at a deployment that is going away.
+  await remove([
     ...(deploy ? [hostKey(`${project.name}.${deploy}`)] : []),
     ...domainRows.map((row) => hostKey(row.hostname)),
     ...deploymentRows.map((row) => hostKey(row.hostname)),
-    // Hostnames before manifests, so nothing points at a missing manifest.
-    ...deploymentRows.map((row) => manifestKey(row.id)),
-  ];
-  for (const group of chunk(keys, 25)) await Promise.all(group.map((key) => c.env.ROUTES.delete(key)));
-  await Promise.all(deploymentRows.map((row) => c.env.BUCKET.delete(pendingManifestKey(row.id))));
+  ]);
+  // Each deployment stops being counted as a user of its files as its row
+  // goes, which needs its file list: rows first, file lists after.
+  for (const row of deploymentRows) await deleteDeploymentRow(c.env, row);
+  if (deploymentRows.length > 0) {
+    await remove(deploymentRows.map((row) => manifestKey(row.id)));
+    await c.env.BUCKET.delete(deploymentRows.map((row) => pendingManifestKey(row.id)));
+  }
   await db.delete(apiTokens).where(eq(apiTokens.scopeProjectId, project.id));
   // Deployments, domains and connected repositories go with the project (ON DELETE CASCADE).
   await db.delete(projects).where(eq(projects.id, project.id));
@@ -397,10 +387,16 @@ deploymentRoutes.post("/", async (c) => {
     gitRepo: git?.repo ?? null,
     gitSha: git?.sha ?? null,
     gitRef: git?.ref ?? null,
+    blobsCounted: false,
   };
   await db.insert(deployments).values(row);
 
-  const missing = await findMissing(db, teamId, [...new Set(files.map((f) => f.sha256))]);
+  const hashes = [...new Set(files.map((f) => f.sha256))];
+  // First keep the files nothing uses from being collected under this
+  // deployment, then report which are missing: in that order, so a file is
+  // never reported present and then collected before the deployment finishes.
+  await touchUnused(c.env.DB, teamId, hashes);
+  const missing = await findMissing(c.env.DB, teamId, hashes);
   return c.json({ deployment: present(c, row, project), missing, warnings: parsedRouting.warnings }, 201);
 });
 
@@ -429,11 +425,23 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
   const manifest = stored.files;
 
   const hashes = [...new Set(Object.values(manifest).map(([sha256]) => sha256))];
-  const missing = await findMissing(db, teamId, hashes);
+  const missing = await findMissing(c.env.DB, teamId, hashes);
   if (missing.length > 0) {
     throw new HttpError(409, `${missing.length} file(s) have not been uploaded yet.`, {
       missing: missing.slice(0, 100),
     });
+  }
+
+  // Count this deployment as a user of its files before it can be reached.
+  // The count fails as a whole if a file has gone since the check above.
+  if (!deployment.blobsCounted) {
+    try {
+      await countDeployment(c.env.DB, teamId, deployment.id, hashes, { verify: true });
+    } catch (e) {
+      const gone = await findMissing(c.env.DB, teamId, hashes);
+      if (gone.length === 0) throw e;
+      throw new HttpError(409, `${gone.length} file(s) have not been uploaded yet.`, { missing: gone.slice(0, 100) });
+    }
   }
 
   // Manifest first, hostnames second: a hostname must never point at a
@@ -487,10 +495,11 @@ deploymentRoutes.delete("/:id", async (c) => {
   if (project?.productionDeploymentId === deployment.id) {
     throw new HttpError(409, "This is the production deployment. Promote another deployment first.");
   }
+  // Stop serving, then delete the row (which needs the file list), then the file list.
   await c.env.ROUTES.delete(hostKey(deployment.hostname));
+  await deleteDeploymentRow(c.env, deployment);
   await c.env.ROUTES.delete(manifestKey(deployment.id));
   await c.env.BUCKET.delete(pendingManifestKey(deployment.id));
-  await db.delete(deployments).where(eq(deployments.id, deployment.id));
   return c.json({ ok: true });
 });
 
@@ -535,11 +544,9 @@ blobRoutes.put("/:sha256", async (c) => {
   if (body.byteLength > MAX_FILE_SIZE_BYTES) throw new HttpError(413, "The file is too large.");
   if ((await sha256Hex(body)) !== sha256) throw new HttpError(400, "The uploaded bytes do not match the sha256.");
 
-  await c.env.BUCKET.put(blobKey(teamId, sha256), body);
-  await c
-    .get("db")
-    .insert(blobs)
-    .values({ teamId, sha256, size: body.byteLength, createdAt: Date.now() })
-    .onConflictDoNothing();
+  if (!(await storeBlob(c.env, c.get("db"), teamId, sha256, body))) {
+    c.header("retry-after", "5");
+    throw new HttpError(503, "This file is being cleaned up on the server. Try again in a few seconds.");
+  }
   return c.json({ ok: true }, 201);
 });

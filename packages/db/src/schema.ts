@@ -151,6 +151,8 @@ export const deployments = sqliteTable(
     gitRepo: text("git_repo"),
     gitSha: text("git_sha"),
     gitRef: text("git_ref"),
+    /** Whether this deployment is included in its files' `refs` counts. */
+    blobsCounted: integer("blobs_counted", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [
     index("deployments_project_idx").on(t.projectId, t.createdAt),
@@ -173,6 +175,28 @@ export const blobs = sqliteTable(
     sha256: text("sha256").notNull(),
     size: integer("size").notNull(),
     createdAt: integer("created_at").notNull(),
+    /** How many counted deployments contain this file. */
+    refs: integer("refs").notNull().default(0),
+    /** When the count last fell to zero, or the file was last uploaded or listed unused. */
+    unreferencedAt: integer("unreferenced_at"),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.sha256] })],
+);
+
+/**
+ * A file that has been removed from `blobs` and is being, or was just,
+ * deleted from storage. While one is fresh the same file may not be uploaded.
+ */
+export const blobTombstones = sqliteTable(
+  "blob_tombstones",
+  {
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    sha256: text("sha256").notNull(),
+    createdAt: integer("created_at").notNull(),
+    /** When the object was deleted from storage; null until then. */
+    r2DeletedAt: integer("r2_deleted_at"),
   },
   (t) => [primaryKey({ columns: [t.teamId, t.sha256] })],
 );

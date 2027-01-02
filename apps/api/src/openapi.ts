@@ -383,6 +383,7 @@ export const openapi = {
           ...unauthorized,
           "411": error("Content-Length is required."),
           "413": error("Larger than 25 MB."),
+          "503": error("The server is deleting an unused copy of this file. Try again in a few seconds."),
         },
       },
     },

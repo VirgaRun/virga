@@ -1,6 +1,7 @@
 import { createHash, createHmac, createSign, generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { collectGarbage } from "@virga/api";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getPlatformProxy } from "wrangler";
 import worker, { type Env, isDeploymentHost } from "../src/index";
@@ -738,5 +739,264 @@ describe("team isolation", () => {
     expect(missing).toHaveLength(files.length);
     const finalize = await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST", token: otherToken });
     expect(finalize.status).toBe(409);
+  });
+});
+
+// Keep this block last: it moves the clock forward by days.
+describe("cleaning up stored files", () => {
+  const HOUR = 60 * 60 * 1000;
+  let clock = 0;
+  const advance = (ms: number) => {
+    clock += ms;
+    vi.setSystemTime(clock);
+  };
+  const sweep = () => collectGarbage(env);
+  const blob = (body: string) =>
+    env.DB.prepare("SELECT refs, unreferenced_at FROM blobs WHERE sha256 = ?")
+      .bind(sha(body))
+      .first<{ refs: number; unreferenced_at: number | null }>();
+  const stored = async (body: string) => {
+    const keys = (await env.BUCKET.list()).objects.map((o) => o.key);
+    return keys.some((key) => key.endsWith(sha(body)));
+  };
+  const tombstone = (body: string) =>
+    env.DB.prepare("SELECT r2_deleted_at FROM blob_tombstones WHERE sha256 = ?")
+      .bind(sha(body))
+      .first<{ r2_deleted_at: number | null }>();
+  const remove = (id: string) => api(`/v1/deployments/${id}`, { method: "DELETE" });
+
+  beforeAll(async () => {
+    clock = Date.now();
+    vi.useFakeTimers({ now: clock, toFake: ["Date"] });
+    // Start from a clean slate: earlier tests left files and unfinished deployments behind.
+    advance(25 * HOUR);
+    await sweep();
+    advance(2 * HOUR);
+    await sweep();
+  });
+  afterAll(() => vi.useRealTimers());
+
+  it("counts the deployments that use a file, once each", async () => {
+    const shared = "<h1>gc shared</h1>";
+    const a = await deploySite("gc-count", "production", { "/index.html": shared, "/a.html": "gc only a" });
+    const b = await deploySite("gc-count", "preview", { "/index.html": shared, "/b.html": "gc only b" });
+    expect(await blob(shared)).toEqual({ refs: 2, unreferenced_at: null });
+    expect((await blob("gc only b"))?.refs).toBe(1);
+
+    // Finalizing again does not count again.
+    expect((await api(`/v1/deployments/${b.deployment.id}/finalize`, { method: "POST" })).status).toBe(200);
+    expect((await blob(shared))?.refs).toBe(2);
+
+    expect((await remove(b.deployment.id)).status).toBe(200);
+    expect((await blob(shared))?.refs).toBe(1);
+    expect(await blob("gc only b")).toEqual({ refs: 0, unreferenced_at: clock });
+
+    // A file still in use is never collected, however long it has been there.
+    advance(48 * HOUR);
+    expect((await sweep()).collected).toBe(1);
+    expect(await stored(shared)).toBe(true);
+    expect(await stored("gc only b")).toBe(false);
+    expect(await blob("gc only b")).toBeNull();
+    expect(await (await call(a.deployment.url + "/", { token: "" })).text()).toBe(shared);
+  });
+
+  it("keeps an unused file for a day, and longer if a new deployment lists it", async () => {
+    const page = "<h1>gc grace</h1>";
+    const first = await deploySite("gc-grace", "preview", { "/index.html": page });
+    expect((await remove(first.deployment.id)).status).toBe(200);
+
+    advance(23 * HOUR);
+    expect((await sweep()).collected).toBe(0);
+    expect(await stored(page)).toBe(true);
+
+    // A deployment that lists the file starts: it is not asked to upload it again...
+    const created = await api(
+      "/v1/deployments",
+      json({ project: "gc-grace", files: manifest({ "/index.html": page }) }),
+    );
+    const { deployment, missing } = (await created.json()) as { deployment: { id: string }; missing: string[] };
+    expect(missing).toEqual([]);
+    // ...so the file must survive until that deployment finishes.
+    advance(2 * HOUR);
+    expect((await sweep()).collected).toBe(0);
+    expect((await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST" })).status).toBe(200);
+    expect(await blob(page)).toEqual({ refs: 1, unreferenced_at: null });
+  });
+
+  it("does not finalize against a file that was collected, and counts nothing by halves", async () => {
+    const kept = "gc kept file";
+    const lost = "gc lost file";
+    const site = { "/index.html": kept, "/lost.html": lost };
+    const created = await api("/v1/deployments", json({ project: "gc-lost", files: manifest(site) }));
+    const { deployment } = (await created.json()) as { deployment: { id: string } };
+    for (const body of Object.values(site)) expect((await upload(body)).status).toBe(201);
+
+    // As if the clean-up took one file between the upload and the finalize.
+    await env.DB.prepare("DELETE FROM blobs WHERE sha256 = ?").bind(sha(lost)).run();
+    const refused = await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST" });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: { missing: string[] } }).error.missing).toEqual([sha(lost)]);
+    expect((await blob(kept))?.refs).toBe(0);
+
+    expect((await upload(lost)).status).toBe(201);
+    expect((await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST" })).status).toBe(200);
+    expect((await blob(kept))?.refs).toBe(1);
+    expect((await blob(lost))?.refs).toBe(1);
+  });
+
+  it("refuses an upload while the same file is being deleted, then accepts it", async () => {
+    const page = "<h1>gc reupload</h1>";
+    const first = await deploySite("gc-reupload", "preview", { "/index.html": page });
+    expect((await remove(first.deployment.id)).status).toBe(200);
+    advance(25 * HOUR);
+    expect((await sweep()).collected).toBe(1);
+    expect((await tombstone(page))?.r2_deleted_at).toBe(clock);
+
+    // The deletion may still be in flight: an upload now could be undone by it.
+    expect((await upload(page)).status).toBe(503);
+    expect(await blob(page)).toBeNull();
+
+    advance(6000);
+    const again = await deploySite("gc-reupload", "preview", { "/index.html": page });
+    expect(again.missing).toEqual([sha(page)]);
+    expect(await tombstone(page)).toBeNull();
+    expect(await (await call(again.deployment.url + "/", { token: "" })).text()).toBe(page);
+  });
+
+  it("finishes what an interrupted clean-up started", async () => {
+    const page = "<h1>gc interrupted</h1>";
+    expect((await upload(page)).status).toBe(201);
+    // The database step happened, the storage step did not.
+    await env.DB.prepare("DELETE FROM blobs WHERE sha256 = ?").bind(sha(page)).run();
+    await env.DB.prepare(
+      "INSERT INTO blob_tombstones (team_id, sha256, created_at) SELECT id, ?, ? FROM teams WHERE slug = 'default'",
+    )
+      .bind(sha(page), clock)
+      .run();
+    expect(await stored(page)).toBe(true);
+    expect((await upload(page)).status).toBe(503);
+
+    expect((await sweep()).collected).toBe(1);
+    expect(await stored(page)).toBe(false);
+    advance(6000);
+    expect((await upload(page)).status).toBe(201);
+    expect(await stored(page)).toBe(true);
+
+    // Tombstones are tidied away once they are no longer needed.
+    advance(2 * HOUR);
+    await sweep();
+    const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM blob_tombstones").first<{ n: number }>();
+    expect(left?.n).toBe(0);
+  });
+
+  it("counts deployments made before counting existed, before collecting anything", async () => {
+    const page = "<h1>gc legacy</h1>";
+    const old = await deploySite("gc-legacy", "production", { "/index.html": page });
+    // As the migration leaves them: not counted, no uses recorded.
+    await env.DB.prepare("UPDATE deployments SET blobs_counted = 0 WHERE id = ?").bind(old.deployment.id).run();
+    await env.DB.prepare("UPDATE blobs SET refs = 0, unreferenced_at = NULL WHERE sha256 = ?").bind(sha(page)).run();
+
+    advance(48 * HOUR);
+    const report = await sweep();
+    expect(report.counted).toBe(1);
+    expect(await blob(page)).toEqual({ refs: 1, unreferenced_at: null });
+    expect(await stored(page)).toBe(true);
+    expect(await (await call(old.deployment.url + "/", { token: "" })).text()).toBe(page);
+  });
+
+  it("collects nothing for a team while one of its deployments cannot be counted", async () => {
+    const page = "<h1>gc no list</h1>";
+    const broken = await deploySite("gc-no-list", "preview", { "/index.html": page });
+    await env.DB.prepare("UPDATE deployments SET blobs_counted = 0 WHERE id = ?").bind(broken.deployment.id).run();
+    await env.ROUTES.delete(`manifest:${broken.deployment.id}`);
+    const unused = "gc unused while blocked";
+    expect((await upload(unused)).status).toBe(201);
+
+    advance(48 * HOUR);
+    const report = await sweep();
+    expect(report).toMatchObject({ counted: 0, collected: 0 });
+    expect(await stored(unused)).toBe(true);
+
+    // Removing the deployment that cannot be counted lets the clean-up go on.
+    expect((await remove(broken.deployment.id)).status).toBe(200);
+    expect((await sweep()).collected).toBeGreaterThanOrEqual(1);
+    expect(await stored(unused)).toBe(false);
+  });
+
+  it("removes deployments that never finished", async () => {
+    const page = "<h1>gc abandoned</h1>";
+    const created = await api(
+      "/v1/deployments",
+      json({ project: "gc-abandoned", files: manifest({ "/index.html": page }) }),
+    );
+    const { deployment } = (await created.json()) as { deployment: { id: string } };
+    expect((await upload(page)).status).toBe(201);
+
+    advance(23 * HOUR);
+    expect((await sweep()).expired).toBe(0);
+    advance(2 * HOUR);
+    expect((await sweep()).expired).toBe(1);
+    expect((await api(`/v1/deployments/${deployment.id}`)).status).toBe(404);
+  });
+
+  it("stops counting every deployment of a removed project", async () => {
+    const shared = "<h1>gc project shared</h1>";
+    await deploySite("gc-project", "production", { "/index.html": shared, "/x.html": "gc project x" });
+    await deploySite("gc-project", "preview", { "/index.html": shared });
+    await deploySite("gc-project-other", "production", { "/index.html": shared });
+    expect((await blob(shared))?.refs).toBe(3);
+
+    expect((await api("/v1/projects/gc-project", { method: "DELETE" })).status).toBe(200);
+    expect((await blob(shared))?.refs).toBe(1);
+    expect((await blob("gc project x"))?.refs).toBe(0);
+  });
+
+  it("counts a site with more files than fit in one statement", async () => {
+    const team = await env.DB.prepare("SELECT id FROM teams WHERE slug = 'default'").first<{ id: string }>();
+    const files = Array.from({ length: 6001 }, (_, i) => ({
+      path: `/f/${i}.txt`,
+      sha256: sha(`gc big ${i}`),
+      size: 1,
+    }));
+    // Only the records: this checks the counting, not the storage.
+    for (let i = 0; i < files.length; i += 500) {
+      await env.DB.batch(
+        files
+          .slice(i, i + 500)
+          .map((f) =>
+            env.DB.prepare(
+              "INSERT INTO blobs (team_id, sha256, size, created_at, refs, unreferenced_at) VALUES (?, ?, 1, ?, 0, ?)",
+            ).bind(team?.id, f.sha256, clock, clock),
+          ),
+      );
+    }
+    const used = () =>
+      env.DB.prepare("SELECT COUNT(*) AS n FROM blobs WHERE refs = 1 AND sha256 IN (SELECT value FROM json_each(?))")
+        .bind(JSON.stringify(files.map((f) => f.sha256)))
+        .first<{ n: number }>();
+
+    const created = await api("/v1/deployments", json({ project: "gc-big", files }));
+    const { deployment, missing } = (await created.json()) as { deployment: { id: string }; missing: string[] };
+    expect(missing).toEqual([]);
+
+    // One record missing anywhere undoes the whole count.
+    const last = files[6000]?.sha256;
+    await env.DB.prepare("DELETE FROM blobs WHERE sha256 = ?").bind(last).run();
+    expect((await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST" })).status).toBe(409);
+    expect((await used())?.n).toBe(0);
+    expect((await upload("gc big 6000")).status).toBe(201);
+
+    expect((await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST" })).status).toBe(200);
+    expect((await used())?.n).toBe(6001);
+    expect((await remove(deployment.id)).status).toBe(200);
+    expect((await used())?.n).toBe(0);
+  }, 60_000);
+
+  it("runs from the hourly schedule", async () => {
+    const pending: Promise<unknown>[] = [];
+    const waits = { waitUntil: (p: Promise<unknown>) => pending.push(p) } as unknown as ExecutionContext;
+    await worker.scheduled({} as ScheduledController, env, waits);
+    expect(pending).toHaveLength(1);
+    await Promise.all(pending);
   });
 });
