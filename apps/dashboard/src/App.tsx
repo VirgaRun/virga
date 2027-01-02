@@ -585,6 +585,7 @@ function ProjectSettings() {
         </Loaded>
       </section>
       <EnvVars base={base} />
+      <Protection base={base} />
       <section className="card settings">
         <h2>GitHub Repositories</h2>
         <p className="muted">
@@ -658,6 +659,87 @@ function ProjectSettings() {
 }
 
 const ENV_TARGETS = ["production", "preview", "development"] as const;
+
+const PROTECTION_LABELS: Record<string, string> = {
+  off: "Off: anyone with the address can open it",
+  previews: "Previews: deployment addresses ask for the password",
+  all: "Everything: production and custom domains ask too",
+};
+
+function Protection({ base }: { base: string }) {
+  const [load, reload] = useApi<{ protection: { mode: string } }>(`${base}/protection`);
+  const [mode, setMode] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  return (
+    <section className="card settings">
+      <h2>Password Protection</h2>
+      <p className="muted">
+        Ask visitors for a password before they see a deployment. The password is stored in a form that cannot be read
+        back. Changing it signs every visitor out; a change takes up to a minute to reach every address.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <Loaded load={load}>
+        {(data) => {
+          const current = data.protection.mode;
+          const chosen = mode ?? current;
+          const needsPassword = chosen !== "off" && current === "off";
+          async function save(e: FormEvent) {
+            e.preventDefault();
+            setError(null);
+            setSaved(false);
+            try {
+              await api(`${base}/protection`, {
+                method: "PUT",
+                body: { mode: chosen, ...(chosen !== "off" && password ? { password } : {}) },
+              });
+              setPassword("");
+              setMode(null);
+              setSaved(true);
+              reload();
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          }
+          return (
+            <form className="stack" onSubmit={save}>
+              <select aria-label="What is protected" value={chosen} onChange={(e) => setMode(e.target.value)}>
+                {Object.entries(PROTECTION_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              {chosen !== "off" && (
+                <input
+                  aria-label="Password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    needsPassword ? "Password (at least 8 characters)" : "New password (leave empty to keep)"
+                  }
+                  minLength={8}
+                  maxLength={200}
+                  autoComplete="new-password"
+                  required={needsPassword}
+                />
+              )}
+              <div className="checks">
+                <button className="button primary" type="submit" disabled={chosen === current && !password}>
+                  Save
+                </button>
+                {saved && <span className="muted small">Saved.</span>}
+              </div>
+            </form>
+          );
+        }}
+      </Loaded>
+    </section>
+  );
+}
 
 function EnvVars({ base }: { base: string }) {
   const [load, reload] = useApi<{ env: { key: string; target: string; updatedAt: number }[] }>(`${base}/env`);

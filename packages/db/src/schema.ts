@@ -82,6 +82,10 @@ export const projects = sqliteTable(
     /** Also the DNS label of the project, so unique across all teams. */
     name: text("name").notNull().unique(),
     productionDeploymentId: text("production_deployment_id"),
+    /** Password protection: null (off), "previews" or "all". */
+    protectionMode: text("protection_mode"),
+    /** The stored password as JSON (salt, derived key, work factor). Never the password. */
+    protection: text("protection"),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [index("projects_team_idx").on(t.teamId)],

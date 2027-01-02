@@ -15,6 +15,7 @@ export const DOCS_NAV = [
   { href: "/docs/mcp/", label: "Use from an AI agent (MCP)" },
   { href: "/docs/cli/", label: "CLI" },
   { href: "/docs/frameworks/", label: "Frameworks" },
+  { href: "/docs/password-protection/", label: "Password protection" },
   { href: "/docs/deploy-from-github/", label: "Deploy from GitHub" },
   { href: "/docs/migrate-from-vercel/", label: "Migrate from Vercel" },
   { href: "/docs/api/", label: "HTTP API" },

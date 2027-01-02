@@ -6,7 +6,21 @@ import {
   type RuleRequest,
   splitExternalDestination,
 } from "@virga/config";
-import { blobKey, type HostRecord, hostKey, manifestKey, type StoredManifest, unpackDeployment } from "@virga/db";
+import {
+  accessCookieValue,
+  blobKey,
+  type HostProtection,
+  type HostRecord,
+  hasAccess,
+  hostKey,
+  manifestKey,
+  PROTECTION_COOKIE,
+  PROTECTION_COOKIE_DAYS,
+  PROTECTION_PATH,
+  type StoredManifest,
+  unpackDeployment,
+  verifyPassword,
+} from "@virga/db";
 import { contentTypeFor } from "./content-type";
 
 export interface RouterEnv {
@@ -32,11 +46,26 @@ const PROXY_MARK = "x-virga-proxied";
  * passed back. Only such a rewrite accepts methods other than GET and HEAD.
  */
 export async function handleDeploymentRequest(request: Request, env: RouterEnv, hostname: string): Promise<Response> {
-  const readOnly = request.method === "GET" || request.method === "HEAD";
-  const notAllowed = () => new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
-
   const host = await env.ROUTES.get<HostRecord>(hostKey(hostname), { type: "json", cacheTtl: 60 });
   if (!host) return text("Deployment not found", 404);
+  if (!host.protect) return serve(request, env, hostname, host);
+
+  // A protected hostname answers nothing but the password form until the
+  // visitor has given the password. Nothing of the site is read before that.
+  const refused = await passwordGate(request, hostname, host.protect);
+  if (refused) return refused;
+  const response = await serve(request, env, hostname, host);
+  // What a signed-in visitor gets must not be kept by anything shared.
+  const headers = new Headers(response.headers);
+  const caching = headers.get("cache-control");
+  if (caching) headers.set("cache-control", caching.replace(/\bpublic\b/gi, "private"));
+  headers.set("x-robots-tag", "noindex");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function serve(request: Request, env: RouterEnv, hostname: string, host: HostRecord): Promise<Response> {
+  const readOnly = request.method === "GET" || request.method === "HEAD";
+  const notAllowed = () => new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
 
   // Manifests are immutable once a deployment is ready, so cache them longer.
   const stored = await env.ROUTES.get(manifestKey(host.deploymentId), { type: "json", cacheTtl: 3600 });
@@ -185,6 +214,14 @@ async function proxy(
 
   const headers = new Headers(request.headers);
   headers.delete("host");
+  // The proof that a visitor knows the site's password is ours, not the other site's.
+  const cookies = (headers.get("cookie") ?? "")
+    .split(";")
+    .filter((part) => part.split("=")[0]?.trim() !== PROTECTION_COOKIE)
+    .join(";")
+    .trim();
+  if (cookies) headers.set("cookie", cookies);
+  else headers.delete("cookie");
   headers.set(PROXY_MARK, "1");
   headers.set("x-forwarded-host", hostname);
   headers.set("x-forwarded-proto", url.protocol.replace(":", ""));
@@ -259,6 +296,92 @@ function resolve(
 }
 
 /** The value of one cookie from a Cookie header, or null. */
+/**
+ * Let a visitor through who holds the access cookie; otherwise check a
+ * submitted password, or answer with the form. Returns null to let through.
+ */
+async function passwordGate(request: Request, hostname: string, protect: HostProtection): Promise<Response | null> {
+  const url = new URL(request.url);
+  const submitting = request.method === "POST" && url.pathname === PROTECTION_PATH;
+  if (!submitting) {
+    if (await hasAccess(readCookie(request.headers.get("cookie"), PROTECTION_COOKIE), protect, hostname)) return null;
+    return passwordPage(hostname, url.pathname + url.search, false);
+  }
+
+  let password = "";
+  let next = "/";
+  try {
+    const form = await request.formData();
+    password = String(form.get("password") ?? "");
+    next = String(form.get("next") ?? "/");
+  } catch {
+    return passwordPage(hostname, "/", true);
+  }
+  // Only ever back to a path on this site.
+  if (!/^\/(?![/\\])/.test(next) || next.startsWith(PROTECTION_PATH)) next = "/";
+  if (!(await verifyPassword(password, protect))) return passwordPage(hostname, next, true);
+
+  const cookie = [
+    `${PROTECTION_COOKIE}=${await accessCookieValue(protect, hostname)}`,
+    "Path=/",
+    `Max-Age=${PROTECTION_COOKIE_DAYS * 24 * 60 * 60}`,
+    "HttpOnly",
+    "SameSite=Lax",
+    ...(url.protocol === "https:" ? ["Secure"] : []),
+  ].join("; ");
+  return new Response(null, {
+    status: 303,
+    headers: { location: next, "set-cookie": cookie, "cache-control": "no-store" },
+  });
+}
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+function passwordPage(hostname: string, next: string, wrong: boolean): Response {
+  const body = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Password required</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+  form { width: min(22rem, calc(100vw - 3rem)); }
+  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+  p { margin: 0 0 1.25rem; opacity: .7; overflow-wrap: anywhere; }
+  label { display: block; font-weight: 600; margin-bottom: .375rem; }
+  input, button { box-sizing: border-box; width: 100%; font: inherit; padding: .625rem .75rem; border-radius: .5rem; }
+  input { border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); background: Canvas; color: CanvasText; }
+  button { margin-top: .75rem; border: 0; background: CanvasText; color: Canvas; font-weight: 600; cursor: pointer; }
+  .error { color: #d92d20; opacity: 1; margin: .5rem 0 0; }
+</style>
+</head>
+<body>
+<form method="post" action="${PROTECTION_PATH}">
+  <h1>Password required</h1>
+  <p>${escapeHtml(hostname)} is protected.</p>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus${wrong ? ' aria-invalid="true" aria-describedby="error"' : ""}>
+  ${wrong ? '<p class="error" id="error" role="alert">That password is not right.</p>' : ""}
+  <input type="hidden" name="next" value="${escapeHtml(next)}">
+  <button type="submit">Continue</button>
+</form>
+</body>
+</html>`;
+  return new Response(body, {
+    status: 401,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-robots-tag": "noindex",
+      "x-frame-options": "DENY",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+    },
+  });
+}
+
 function readCookie(header: string | null, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {

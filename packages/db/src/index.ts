@@ -1,7 +1,9 @@
 import type { RoutingRules } from "@virga/config";
 import { drizzle } from "drizzle-orm/d1";
+import type { HostProtection } from "./protection";
 import * as schema from "./schema";
 
+export * from "./protection";
 export * from "./schema";
 export { schema };
 
@@ -21,6 +23,8 @@ export interface HostRecord {
   deploymentId: string;
   teamId: string;
   production: boolean;
+  /** Set when visitors of this hostname must give the project's password first. */
+  protect?: HostProtection;
 }
 
 /** URL path to [sha256, size]. Every path starts with "/". */
