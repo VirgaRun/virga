@@ -244,6 +244,28 @@ function parseConditions(input, where) {
 }
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isExternal = (destination) => /^https?:\/\//i.test(destination);
+var EXTERNAL_ORIGIN = /^https?:\/\/[^/?#]*/i;
+var PLAIN_HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+function splitExternalDestination(to) {
+  const origin = EXTERNAL_ORIGIN.exec(to)?.[0] ?? "";
+  return { origin, rest: to.slice(origin.length) };
+}
+function checkExternalOrigin(to) {
+  const { origin } = splitExternalDestination(to);
+  const authority = origin.replace(/^https?:\/\//i, "");
+  const [host = "", port, ...more] = authority.split(":");
+  if (authority.includes("@") || more.length > 0 || port !== void 0 && !/^\d{1,5}$/.test(port)) {
+    return "has a destination whose site is not a plain domain name, optionally with a port";
+  }
+  const name = host.toLowerCase();
+  if (!PLAIN_HOST.test(name)) {
+    return "has a destination whose site is not a plain domain name; a captured value cannot choose the site";
+  }
+  if (name === "localhost" || /\.(?:localhost|local|internal|lan|home\.arpa)$/.test(name)) {
+    return "has a destination on a private network name";
+  }
+  return null;
+}
 function checkDestination(value, allowExternal) {
   if (typeof value !== "string" || value.length === 0) return "needs a destination";
   if (value.length > MAX_DESTINATION_LENGTH)
@@ -310,8 +332,8 @@ function parseRouting(input) {
       const to = rule.destination;
       if (kind === "rewrites") {
         if (isExternal(to)) {
-          warnings.push(`${where} is skipped: rewrites to another site are not supported yet.`);
-          continue;
+          const problem2 = checkExternalOrigin(to);
+          if (problem2) return { error: `${where} ${problem2}.` };
         }
         routing.rewrites.push({ ...compiled, to });
         continue;

@@ -34,14 +34,17 @@ describe("resolveProject", () => {
     expect(project.warnings[0]).toContain("crons, installCommand");
   });
 
-  it("stops on a routing rule that is malformed, and warns about one it must skip", async () => {
+  it("stops on a routing rule that is malformed, and accepts a rewrite to another site", async () => {
     await writeFile(join(root, "vercel.json"), JSON.stringify({ redirects: [{ source: "old", destination: "/new" }] }));
     await expect(resolveProject(root)).rejects.toThrow(/vercel.json: redirects\[0\]/);
+    const rewrites = [{ source: "/api/(.*)", destination: "https://api.example.com/$1" }];
+    await writeFile(join(root, "vercel.json"), JSON.stringify({ rewrites }));
+    expect(await resolveProject(root)).toMatchObject({ warnings: [], routing: { rewrites } });
     await writeFile(
       join(root, "vercel.json"),
-      JSON.stringify({ rewrites: [{ source: "/api/(.*)", destination: "https://api.example.com/$1" }] }),
+      JSON.stringify({ rewrites: [{ source: "/p/:host", destination: "https://:host/" }] }),
     );
-    expect((await resolveProject(root)).warnings[0]).toContain("not supported yet");
+    await expect(resolveProject(root)).rejects.toThrow(/vercel.json: rewrites\[0\]/);
   });
 
   it("uses the output of `vercel build`, and warns about functions", async () => {
