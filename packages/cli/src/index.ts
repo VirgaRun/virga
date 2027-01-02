@@ -13,6 +13,7 @@ import {
   normalizeApiUrl,
   saveCredentials,
 } from "./credentials";
+import { startDevServer } from "./dev";
 import { DOTENV_HEADER, formatDotenv } from "./dotenv";
 import { collectFiles } from "./files";
 import { gitMetaFromEnv } from "./git";
@@ -32,6 +33,9 @@ Usage
   virga promote <deployment>                  Make a deployment the production one
                                               (takes a deployment id or URL)
   virga rm <deployment> [--yes]               Remove a deployment (id or URL)
+  virga dev [directory] [--port <port>]       Serve the built site on this machine, with its
+                                              redirects, rewrites and headers, as a deployment
+                                              would (default port 3000)
   virga link [project] [--yes]                Tie this directory to a project: writes its name
                                               to virga.json, and creates the project if needed
   virga pull [--environment <environment>]    Fetch the project's variables into .env.local
@@ -105,6 +109,7 @@ async function main(): Promise<void> {
       prod: { type: "boolean" },
       "production-branch": { type: "string" },
       environment: { type: "string" },
+      port: { type: "string", short: "p" },
       // Accepted for compatibility with `vercel deploy --prebuilt`: Virga always uploads what is already built.
       prebuilt: { type: "boolean" },
       // Accepted for compatibility with `vercel env add --force`; setting always replaces.
@@ -140,6 +145,8 @@ async function main(): Promise<void> {
       if (rest[0] === "rm" || rest[0] === "remove") return removeProject(rest[1], values.yes ?? false);
       if (rest[0] === "add") return addProject(rest[1]);
       throw new CliError("Use `virga project ls`, `virga project add <name>` or `virga project rm <name>`.");
+    case "dev":
+      return dev(rest[0], values.port);
     case "link":
       return link(rest[0] ?? values.project, values.yes ?? false);
     case "pull":
@@ -568,6 +575,35 @@ async function checkBuilt(config: Awaited<ReturnType<typeof resolveProject>>): P
       );
     }
   }
+}
+
+async function dev(dirArg: string | undefined, portArg: string | undefined): Promise<void> {
+  const port = portArg === undefined ? 3000 : Number(portArg);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new CliError("--port must be a number from 1 to 65535.");
+  const config = await resolveProject(".");
+  for (const warning of config.warnings) log(`Note: ${warning}`);
+  if (!dirArg) await checkBuilt(config);
+  const directory = resolve(dirArg ?? config.outputDirectory ?? ".");
+
+  const server = await startDevServer({
+    directory,
+    port,
+    // Read again as the server runs, so an edit to the rules shows on the next request.
+    routing: async () => (await resolveProject(".")).routing,
+    warn: (message) => log(`Note: ${message}`),
+    onRequest: (method, path, status) => log(`${status} ${method} ${path}`),
+  }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "EADDRINUSE") throw new CliError(`Port ${port} is in use. Choose another with --port.`);
+    throw e;
+  });
+  log(`Serving ${directory}`);
+  log(`  http://localhost:${port}`);
+  log("This serves what is built; it does not rebuild. Press Ctrl+C to stop.");
+  await new Promise<void>((done) => {
+    process.once("SIGINT", () => server.close(() => done()));
+    process.once("SIGTERM", () => server.close(() => done()));
+  });
 }
 
 async function deploy(dirArg: string | undefined, projectArg: string | undefined, prod: boolean): Promise<void> {

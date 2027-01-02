@@ -290,6 +290,12 @@ importers:
       '@virga/config':
         specifier: workspace:*
         version: link:../config
+      '@virga/db':
+        specifier: workspace:*
+        version: link:../db
+      '@virga/router':
+        specifier: workspace:*
+        version: link:../../apps/router
       dotenv:
         specifier: 16.3.1
         version: 16.3.1
