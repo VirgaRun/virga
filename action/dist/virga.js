@@ -679,6 +679,28 @@ function deploymentIdFrom(input) {
   return /^[a-z0-9]{6,32}$/.test(id) ? id : null;
 }
 
+// src/link.ts
+function linkedConfig(existing, name) {
+  let config = {};
+  if (existing !== null && existing.trim() !== "") {
+    let parsed;
+    try {
+      parsed = JSON.parse(existing);
+    } catch (e) {
+      throw new CliError(`virga.json is not valid JSON, so it was left alone: ${e.message}`);
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new CliError("virga.json does not hold an object, so it was left alone.");
+    }
+    config = parsed;
+  }
+  const previous = typeof config.name === "string" ? config.name : null;
+  if (previous === name) return null;
+  const { name: _old, ...rest } = config;
+  return { text: `${JSON.stringify({ name, ...rest }, null, 2)}
+`, previous };
+}
+
 // src/project.ts
 import { readdir as readdir2, readFile as readFile3, stat as stat2 } from "node:fs/promises";
 import { dirname as dirname2, join as join3, resolve } from "node:path";
@@ -817,6 +839,10 @@ Usage
   virga promote <deployment>                  Make a deployment the production one
                                               (takes a deployment id or URL)
   virga rm <deployment> [--yes]               Remove a deployment (id or URL)
+  virga link [project] [--yes]                Tie this directory to a project: writes its name
+                                              to virga.json, and creates the project if needed
+  virga pull [--environment <environment>]    Fetch the project's variables into .env.local
+                                              (the same as virga env pull)
   virga project add <name>                    Create an empty project
   virga project rm <name> [--yes]             Remove a project and everything in it
   virga git connect <owner/repo> [--project <name>] [--production-branch <branch>]
@@ -913,6 +939,14 @@ async function main() {
       if (rest[0] === "rm" || rest[0] === "remove") return removeProject(rest[1], values.yes ?? false);
       if (rest[0] === "add") return addProject(rest[1]);
       throw new CliError("Use `virga project ls`, `virga project add <name>` or `virga project rm <name>`.");
+    case "link":
+      return link(rest[0] ?? values.project, values.yes ?? false);
+    case "pull":
+      return env(["pull", ...rest], {
+        project: values.project,
+        environment: values.environment,
+        yes: values.yes ?? false
+      });
     case "git":
       return git(rest, values.project, values["production-branch"]);
     case "deployments":
@@ -1032,6 +1066,28 @@ async function addProject(name) {
   if (nameError) throw new CliError(nameError);
   await new Client(await loadCredentials()).request("POST", "/v1/projects", { name });
   log(`Created project "${name}".`);
+}
+async function link(nameArg, yes) {
+  const current = (await resolveProject(".")).name;
+  const name = nameArg ?? current ?? slugifyProjectName(basename(process.cwd()));
+  const nameError = validateProjectName(name);
+  if (nameError) throw new CliError(nameError);
+  const existing = await readFile4("virga.json", "utf8").catch(() => null);
+  const change = linkedConfig(existing, name);
+  if (change?.previous && !yes) {
+    throw new CliError(`virga.json names the project "${change.previous}". Pass --yes to change it to "${name}".`);
+  }
+  const client = new Client(await loadCredentials());
+  const found = await client.request("GET", `/v1/projects/${encodeURIComponent(name)}`).then(
+    () => true,
+    () => false
+  );
+  if (!found) await client.request("POST", "/v1/projects", { name });
+  if (change) await writeFile2("virga.json", change.text);
+  log(`${found ? "Linked to" : "Created and linked to"} project "${name}".`);
+  log(
+    change ? "Wrote virga.json. Commit it, so everyone deploys to the same project." : "virga.json already names it."
+  );
 }
 async function git(args, projectArg, productionBranch) {
   const [action, repo] = args;
