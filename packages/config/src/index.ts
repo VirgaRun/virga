@@ -195,6 +195,11 @@ function isGitRef(ref: string): boolean {
   return true;
 }
 
+/** Normalise and check a GitHub repository name such as "Owner/Name". Returns it in lowercase, or null. */
+export function normalizeGitRepo(repo: unknown): string | null {
+  return typeof repo === "string" && GIT_REPO.test(repo) ? repo.toLowerCase() : null;
+}
+
 /**
  * Validate untrusted Git metadata. It is shown in the dashboard and used to
  * build links, so each field is matched against a strict pattern.

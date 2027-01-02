@@ -103,6 +103,42 @@ export const openapi = {
         },
       },
     },
+    "/v1/auth/github-actions": {
+      post: {
+        tags: ["Sign-in"],
+        summary: "Exchange a GitHub Actions identity token for a short-lived deploy token",
+        description:
+          "Send the OpenID Connect token GitHub Actions issues to a workflow, requested with this server's origin as its audience. If the token is genuine and its repository is connected to the project, the answer is a token that lasts fifteen minutes and can only deploy to that project.",
+        security: [],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["token", "project"],
+                properties: { token: { type: "string" }, project: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": json({
+            type: "object",
+            required: ["token", "expiresAt", "project", "repository"],
+            properties: {
+              token: { type: "string" },
+              expiresAt: { type: "integer" },
+              project: { type: "string" },
+              repository: { type: "string" },
+            },
+          }),
+          "400": error("token and project are required."),
+          "401": error("The identity token is not valid for this server."),
+          "403": error("The repository is not connected to the project."),
+        },
+      },
+    },
     "/v1/auth/logout": {
       post: {
         tags: ["Sign-in"],
@@ -122,6 +158,68 @@ export const openapi = {
             properties: { projects: { type: "array", items: ref("Project") } },
           }),
           ...unauthorized,
+        },
+      },
+      post: {
+        tags: ["Projects"],
+        summary: "Create an empty project",
+        description: "Optional: deploying to a new name creates the project too.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { type: "object", required: ["name"], properties: { name: { type: "string" } } },
+            },
+          },
+        },
+        responses: {
+          "201": json({ type: "object", required: ["project"], properties: { project: ref("Project") } }),
+          "400": error("The name is not valid, or is reserved."),
+          ...unauthorized,
+          "409": error("The name is taken."),
+        },
+      },
+    },
+    "/v1/projects/{name}/repositories": {
+      post: {
+        tags: ["Projects"],
+        summary: "Let a GitHub repository's workflows deploy to the project without a stored token",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["repo"],
+                properties: { repo: { type: "string", description: "owner/name" } },
+              },
+            },
+          },
+        },
+        responses: {
+          "201": json({
+            type: "object",
+            required: ["repository"],
+            properties: { repository: { type: "object", properties: { repo: { type: "string" } } } },
+          }),
+          "400": error("The repository name is not valid."),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+        },
+      },
+      delete: {
+        tags: ["Projects"],
+        summary: "Disconnect a repository; tokens issued to it stop working at once",
+        parameters: [
+          { name: "name", in: "path", required: true, schema: { type: "string" } },
+          { name: "repo", in: "query", required: true, schema: { type: "string" }, description: "owner/name" },
+        ],
+        responses: {
+          "200": json(ref("Ok")),
+          "400": error("The repository name is not valid."),
+          ...unauthorized,
+          "404": error("No such project, or the repository is not connected to it."),
         },
       },
     },
@@ -186,11 +284,19 @@ export const openapi = {
         responses: {
           "200": json({
             type: "object",
-            required: ["project", "deployments", "domains"],
+            required: ["project", "deployments", "domains", "repositories"],
             properties: {
               project: ref("Project"),
               deployments: { type: "array", items: ref("Deployment") },
               domains: { type: "array", items: ref("Domain") },
+              repositories: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["repo", "createdAt"],
+                  properties: { repo: { type: "string" }, createdAt: { type: "integer" } },
+                },
+              },
             },
           }),
           ...unauthorized,

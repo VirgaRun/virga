@@ -58,3 +58,33 @@ export function normalizeApiUrl(input: string): string {
   }
   return url.origin;
 }
+
+/**
+ * In GitHub Actions, with `id-token: write` and no VIRGA_TOKEN, prove which
+ * repository this workflow runs in and get a short-lived token for one
+ * project. Returns null when that does not apply here.
+ */
+export async function actionsCredentials(project: string): Promise<Credentials | null> {
+  const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (process.env.VIRGA_TOKEN || !process.env.VIRGA_API_URL || !requestUrl || !requestToken) return null;
+  const apiUrl = normalizeApiUrl(process.env.VIRGA_API_URL);
+
+  // The audience names this Virga server, so the token is useless anywhere else.
+  const ask = new URL(requestUrl);
+  ask.searchParams.set("audience", new URL(apiUrl).origin);
+  const identity = await fetch(ask, { headers: { authorization: `Bearer ${requestToken}` } }).catch(() => null);
+  const idToken = identity?.ok ? ((await identity.json().catch(() => null)) as { value?: string } | null)?.value : null;
+  if (!idToken) throw new CliError("GitHub did not issue an identity token. Does the job have `id-token: write`?");
+
+  const res = await fetch(`${apiUrl}/v1/auth/github-actions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: idToken, project }),
+  }).catch(() => null);
+  if (!res) throw new CliError(`Could not reach ${apiUrl}.`);
+  const body = (await res.json().catch(() => null)) as { token?: string; error?: { message?: string } } | null;
+  if (!res.ok || !body?.token)
+    throw new CliError(body?.error?.message ?? `The server refused the identity token (${res.status}).`);
+  return { apiUrl, token: body.token };
+}

@@ -10,8 +10,9 @@ inputs:
     description: Address of your Virga server, for example https://virga.example.com
     required: true
   token:
-    description: A Virga access token. Store it as a repository secret.
-    required: true
+    description: 'A Virga access token, stored as a repository secret. Leave it out if the repository is connected to the project and the job has "id-token: write".'
+    required: false
+    default: ""
   project:
     description: Project name. Defaults to "name" in virga.json, then to the directory name.
     required: false

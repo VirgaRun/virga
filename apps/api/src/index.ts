@@ -5,6 +5,7 @@ import { authRoutes, requireAuth, tokenRoutes } from "./auth";
 import { blobRoutes, deploymentRoutes, projectRoutes } from "./deployments";
 import type { AppEnv } from "./env";
 import { githubRoutes } from "./github";
+import { actionsAuthRoutes } from "./oidc";
 import { openapi } from "./openapi";
 import { HttpError } from "./util";
 
@@ -41,6 +42,7 @@ export function createApi() {
     }),
   );
 
+  app.route("/auth/github-actions", actionsAuthRoutes);
   app.route("/auth", authRoutes);
   app.route("/github", githubRoutes);
 

@@ -1,5 +1,5 @@
 import { apiTokens, type Db, sessions, teamMembers, teams, users } from "@virga/db";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, Principal } from "./env";
@@ -35,10 +35,16 @@ async function authenticate(c: Parameters<MiddlewareHandler<AppEnv>>[0]): Promis
       });
       if (!row) return null;
       const now = Date.now();
+      if (row.expiresAt && row.expiresAt < now) return null;
       if (!row.lastUsedAt || now - row.lastUsedAt > 60 * 60 * 1000) {
         await db.update(apiTokens).set({ lastUsedAt: now }).where(eq(apiTokens.id, row.id));
       }
-      return { teamId: row.teamId, userId: row.userId, via: "token" };
+      return {
+        teamId: row.teamId,
+        userId: row.userId,
+        via: "token",
+        ...(row.scopeProjectId ? { scopeProjectId: row.scopeProjectId, scopeRepo: row.scopeRepo ?? undefined } : {}),
+      };
     }
     const bootstrap = c.env.VIRGA_BOOTSTRAP_TOKEN;
     if (bootstrap && bootstrap.length >= 16 && (await secretsEqual(token, bootstrap))) {
@@ -70,9 +76,29 @@ async function authenticate(c: Parameters<MiddlewareHandler<AppEnv>>[0]): Promis
   return { teamId: membership.teamId, userId: session.userId, via: "session" };
 }
 
+/**
+ * What a project-scoped token may call. Anything not listed is refused, so a
+ * route added later is closed to these tokens until someone decides otherwise.
+ * The handlers additionally check that the project is the token's own.
+ */
+const SCOPED_ALLOWED: [method: string, path: RegExp][] = [
+  ["POST", /^\/v1\/deployments$/],
+  ["POST", /^\/v1\/deployments\/[^/]+\/finalize$/],
+  ["GET", /^\/v1\/deployments\/[^/]+$/],
+  ["PUT", /^\/v1\/blobs\/[^/]+$/],
+  ["GET", /^\/v1\/projects\/[^/]+$/],
+  ["GET", /^\/v1\/me$/],
+];
+
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const principal = await authenticate(c);
   if (!principal) throw new HttpError(401, "Not signed in, or the token is not valid.");
+  if (principal.scopeProjectId) {
+    const path = new URL(c.req.url).pathname;
+    if (!SCOPED_ALLOWED.some(([method, pattern]) => method === c.req.method && pattern.test(path))) {
+      throw new HttpError(403, "This token can only deploy to its own project.");
+    }
+  }
   c.set("principal", principal);
   await next();
 };
@@ -221,7 +247,8 @@ export const tokenRoutes = new Hono<AppEnv>();
 
 tokenRoutes.get("/", async (c) => {
   const rows = await c.get("db").query.apiTokens.findMany({
-    where: eq(apiTokens.teamId, c.get("principal").teamId),
+    // Short-lived tokens issued to GitHub Actions come and go; they are not listed.
+    where: and(eq(apiTokens.teamId, c.get("principal").teamId), isNull(apiTokens.expiresAt)),
     columns: { id: true, name: true, createdAt: true, lastUsedAt: true },
     orderBy: apiTokens.createdAt,
   });

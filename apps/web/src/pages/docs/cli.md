@@ -110,6 +110,15 @@ virga rollback --project my-site
 
 A rollback is a promotion of an earlier deployment. Nothing is rebuilt or re-uploaded; only the production hostname changes. Visitors see the change within about a minute.
 
+## Connect a GitHub repository
+
+```sh
+virga git connect your-name/your-repo --project my-site
+virga git disconnect your-name/your-repo --project my-site
+```
+
+Workflows in a connected repository can deploy to the project with no stored token. See [Deploy from GitHub](/docs/deploy-from-github/).
+
 ## Remove deployments and projects
 
 ```sh

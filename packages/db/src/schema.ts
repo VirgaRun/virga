@@ -60,6 +60,12 @@ export const apiTokens = sqliteTable(
     tokenHash: text("token_hash").notNull().unique(),
     createdAt: integer("created_at").notNull(),
     lastUsedAt: integer("last_used_at"),
+    /** Set for short-lived tokens; the token stops working after this time. */
+    expiresAt: integer("expires_at"),
+    /** Set for tokens that may only deploy to one project. */
+    scopeProjectId: text("scope_project_id").references(() => projects.id, { onDelete: "cascade" }),
+    /** The repository a scoped token was issued to, as verified by GitHub. */
+    scopeRepo: text("scope_repo"),
   },
   (t) => [index("api_tokens_team_idx").on(t.teamId)],
 );
@@ -77,6 +83,23 @@ export const projects = sqliteTable(
     createdAt: integer("created_at").notNull(),
   },
   (t) => [index("projects_team_idx").on(t.teamId)],
+);
+
+/** GitHub repositories whose workflows may deploy to a project without a stored token. */
+export const projectRepositories = sqliteTable(
+  "project_repositories",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** Lowercase `owner/name`. */
+    repo: text("repo").notNull(),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.repo] })],
 );
 
 /** Extra hostnames, owned by the site's owner, that serve a project's production deployment. */

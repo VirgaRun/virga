@@ -342,6 +342,7 @@ type ProjectDetail = {
   project: Project & { productionDeploymentId: string | null };
   deployments: Deployment[];
   domains: { hostname: string; createdAt: number }[];
+  repositories: { repo: string; createdAt: number }[];
 };
 
 function useProject(): [Load<ProjectDetail>, () => void, string] {
@@ -471,6 +472,7 @@ function ProjectSettings() {
   const [load, reload, name] = useProject();
   const navigate = useNavigate();
   const [hostname, setHostname] = useState("");
+  const [repo, setRepo] = useState("");
   const [error, setError] = useState<string | null>(null);
   const base = `/projects/${encodeURIComponent(name)}`;
 
@@ -498,6 +500,22 @@ function ProjectSettings() {
   function removeDomain(domain: string) {
     if (!confirm(`Stop serving this project on ${domain}?`)) return;
     run(() => api(`${base}/domains/${encodeURIComponent(domain)}`, { method: "DELETE" }), reload);
+  }
+
+  function connectRepo(e: FormEvent) {
+    e.preventDefault();
+    run(
+      () => api(`${base}/repositories`, { method: "POST", body: { repo } }),
+      () => {
+        setRepo("");
+        reload();
+      },
+    );
+  }
+
+  function disconnectRepo(name: string) {
+    if (!confirm(`Stop workflows in ${name} from deploying to this project?`)) return;
+    run(() => api(`${base}/repositories?repo=${encodeURIComponent(name)}`, { method: "DELETE" }), reload);
   }
 
   function removeProject() {
@@ -555,6 +573,52 @@ function ProjectSettings() {
                     <div className="row-actions">
                       <button type="button" className="button small danger" onClick={() => removeDomain(d.hostname)}>
                         Remove
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </Loaded>
+      </section>
+      <section className="card settings">
+        <h2>GitHub Repositories</h2>
+        <p className="muted">
+          Workflows in a connected repository can deploy to this project without a stored token. GitHub vouches for the
+          repository on each run, and the access lasts minutes and covers this project only.
+        </p>
+        <form className="inline" onSubmit={connectRepo}>
+          <input
+            aria-label="Repository"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            placeholder="owner/repository"
+            maxLength={140}
+            required
+          />
+          <button className="button primary" type="submit">
+            Connect
+          </button>
+        </form>
+        <Loaded load={load}>
+          {({ repositories }) =>
+            repositories.length === 0 ? (
+              <p className="muted">No repositories connected.</p>
+            ) : (
+              <ul className="rows">
+                {repositories.map((r) => (
+                  <li key={r.repo} className="row">
+                    <div className="row-main">
+                      <a href={`https://github.com/${r.repo}`} target="_blank" rel="noreferrer" className="strong">
+                        {r.repo}
+                      </a>
+                      <span className="muted small">Connected {ago(r.createdAt)}</span>
+                    </div>
+                    <div className="row-meta" />
+                    <div className="row-actions">
+                      <button type="button" className="button small danger" onClick={() => disconnectRepo(r.repo)}>
+                        Disconnect
                       </button>
                     </div>
                   </li>

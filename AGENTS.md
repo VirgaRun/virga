@@ -59,6 +59,7 @@ These are security and correctness invariants. Changing one needs a deliberate d
 - **Cookie-authenticated writes check `Origin`.** Bearer-token requests do not need it.
 - **Manifest before hostname.** Write `manifest:<id>` to KV before any `host:` key points at it.
 - **The CLI never uploads dotfiles, `node_modules` or symlink targets.** Do not relax this without an explicit opt-in.
+- **Project-scoped tokens are closed by default.** `SCOPED_ALLOWED` in `apps/api/src/auth.ts` lists what they may call; a handler they can reach must also check the project (`findProject`, `checkScope`). Adding a route does not open it to them.
 - **Only `CONTROL_HOST` serves the dashboard and API** once it is set; every other hostname goes to the router. Never let a site's hostname fall through to the dashboard.
 - **The router stays small.** It runs on every request to every hosted site: no database queries, no extra subrequests. Routing rules are compiled by the API and travel inside the manifest for this reason.
 - **A redirect destination built from a captured value is normalised** (`fillDestination`), so a visitor can never be sent to `//another-site`.
