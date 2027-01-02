@@ -5,7 +5,7 @@ title: Self-hosting
 description: Install Virga into your own Cloudflare account, or run it on your laptop.
 ---
 
-> Virga is an early preview. Every step on this page has been run on a live Cloudflare account except the "Deploy to Cloudflare" button. Please report anything that differs.
+> Virga is an early preview. Every step on this page has been run on a live Cloudflare account, including the "Deploy to Cloudflare" button. Please report anything that differs.
 
 ## Try it on your laptop
 
@@ -27,6 +27,24 @@ You need a Cloudflare account and a domain whose DNS is on Cloudflare. A domain 
 
 ### 1. Deploy the Worker
 
+**With one click.**
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/VirgaRun/virga/tree/install)
+
+Cloudflare copies a ready-built Virga into a new repository in your GitHub or GitLab account, creates the Worker with its D1 database, KV namespace and R2 bucket, and applies the database migrations. The form asks for three values:
+
+| Name                    | What to enter                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `DEPLOY_DOMAIN`         | The domain your sites will live under, for example `example.com`                                                  |
+| `VIRGA_BOOTSTRAP_TOKEN` | Your owner password for the first login: a long random string you make up (16 characters or more)                 |
+| `VIRGA_ENV_KEY`         | Another long random string (32 characters or more). It encrypts your projects' environment variables; keep a copy |
+
+If you already have a D1 database or R2 bucket called `virga`, the form selects it: choose **Create new** instead, unless you mean to reuse it. When the build finishes, continue with step 3; in step 2 only `CONTROL_HOST` is left to set, in the Worker's **Settings → Variables and Secrets**.
+
+To update later, replace the files in your new repository with a newer copy of the [`install` branch](https://github.com/VirgaRun/virga/tree/install); every push deploys.
+
+**Or from a terminal.**
+
 ```sh
 git clone https://github.com/VirgaRun/virga.git
 cd virga
@@ -39,7 +57,7 @@ This builds the dashboard, deploys a Worker named `virga`, creates its D1 databa
 
 ### 2. Configure it
 
-Each of these is stored with `pnpm exec wrangler secret put <NAME>`:
+Each of these is stored with `pnpm exec wrangler secret put <NAME>`. Use values of your own: the example values in the repository are public, and the server refuses them on any hostname but `localhost`.
 
 | Name                    | Value                                                                                                                                                                                                                                                |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

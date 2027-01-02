@@ -2,11 +2,13 @@
 export const REPO_URL = "https://github.com/VirgaRun/virga";
 
 /**
- * Cloudflare's one-click "Deploy to Cloudflare" link. Left empty, which hides
- * the button, until the flow has been verified against a live account. When it
- * has: `https://deploy.workers.cloudflare.com/?url=${REPO_URL}/tree/main/apps/platform`
+ * Cloudflare's one-click "Deploy to Cloudflare" link. It points at the
+ * `install` branch, a built and self-contained copy of the platform that a
+ * workflow publishes on every merge: Cloudflare copies one directory into a
+ * new repository and builds it there, which a directory of the monorepo does
+ * not survive. Run against a live account on 2027-01-02.
  */
-export const DEPLOY_BUTTON_URL = "";
+export const DEPLOY_BUTTON_URL = `https://deploy.workers.cloudflare.com/?url=${REPO_URL}/tree/install`;
 
 export const DOCS_NAV = [
   { href: "/docs/", label: "Introduction" },
