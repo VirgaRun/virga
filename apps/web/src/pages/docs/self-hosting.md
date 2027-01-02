@@ -5,7 +5,7 @@ title: Self-hosting
 description: Install Virga into your own Cloudflare account, or run it on your laptop.
 ---
 
-> Virga is an early preview. Deploying the Worker, its storage, a dashboard hostname, the GitHub App setup and signing in with GitHub have been run on a live Cloudflare account. The wildcard route in step 3 has not yet, so check it carefully and please report anything that differs.
+> Virga is an early preview. Deploying the Worker, its storage, a dashboard hostname, the GitHub App setup, signing in with GitHub, deploying from GitHub Actions and serving a site on its own hostname have been run on a live Cloudflare account. The wildcard route in step 3 has not yet, so check it carefully and please report anything that differs.
 
 ## Try it on your laptop
 
