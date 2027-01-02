@@ -85,6 +85,6 @@ These are security and correctness invariants. Changing one needs a deliberate d
 
 ## Verified on live Cloudflare, and not
 
-Run on a real account: `wrangler deploy` creating the D1 database, KV namespace and R2 bucket; remote migrations; secrets; a custom domain for the dashboard; the API and dashboard answering on it.
+Run on a real account: `wrangler deploy` creating the D1 database, KV namespace and R2 bucket; remote migrations; secrets; a custom domain for the dashboard; the API and dashboard answering on it; `pnpm github-app:setup` creating the app and storing its secrets; signing in with GitHub, with the first user becoming owner.
 
-Not yet exercised: the wildcard route for deployment hostnames, GitHub sign-in end to end, and the "Deploy to Cloudflare" button. Treat the first use of each as a test and update `apps/web/src/pages/docs/self-hosting.md` with what you learn.
+Not yet exercised: the wildcard route for deployment hostnames (so no deployed site has been opened in a browser on a real domain), a real webhook delivery from GitHub, and the "Deploy to Cloudflare" button. Treat the first use of each as a test and update `apps/web/src/pages/docs/self-hosting.md` with what you learn.
