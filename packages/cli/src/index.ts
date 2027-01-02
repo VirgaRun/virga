@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { ENV_TARGETS, isEnvTarget, slugifyProjectName, validateEnvKey, validateProjectName } from "@virga/config";
+import pkg from "../package.json" with { type: "json" };
 import { ApiError, Client, type DeploymentInfo } from "./client";
 import {
   actionsCredentials,
@@ -88,6 +89,7 @@ A project that has not been built is not uploaded: build it, or name the directo
 
 Options
   -t, --token <token>                         Use this token for one command
+  -v, --version                               Print the version
   -y, --yes                                   Accepted for compatibility; Virga never prompts on deploy
 
 Environment
@@ -102,6 +104,7 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
       api: { type: "string" },
       token: { type: "string", short: "t" },
       yes: { type: "boolean", short: "y" },
@@ -118,6 +121,10 @@ async function main(): Promise<void> {
   });
   const [command, ...rest] = positionals;
 
+  if (values.version) {
+    process.stdout.write(`${pkg.version}\n`);
+    return;
+  }
   if (values.help || command === "help") {
     process.stdout.write(HELP);
     return;
@@ -680,6 +687,9 @@ function formatBytes(n: number): string {
 main().catch((e: unknown) => {
   if (e instanceof CliError) {
     log(`Error: ${e.message}`);
+  } else if (e instanceof TypeError && String((e as { code?: string }).code).startsWith("ERR_PARSE_ARGS")) {
+    // A mistyped option: say which, without a stack trace.
+    log(`Error: ${e.message.split(". ")[0]}. Run "virga --help" for the options.`);
   } else {
     console.error(e);
   }

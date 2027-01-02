@@ -15,7 +15,7 @@
 
 ## Cloudflare mapping
 
-- User deployments: one Worker per deployment with Static Assets; the cloud uses Workers for Platforms dispatch namespaces, self-host uses plain Workers through the owner's API token.
+- User deployments with server code: one ordinary Worker per deployment, created through the owner's API token, for every install including the hosted service to begin with (decided 2027-01-02). Ordinary Workers are capped per account (100 scripts on the free plan, 500 on the paid one), so old previews must be removed to stay under it. To do: move to Workers for Platforms dispatch namespaces ($25 a month, 1,000 scripts included, then $0.02 each) behind the same interface, once the script limit or isolation of untrusted code requires it. Static deployments need neither: the platform Worker serves them.
 - Router Worker in front: maps hostnames to deployments (KV), handles preview URLs, rewrites, redirects, headers and instant rollback.
 - Control plane: Hono API on Workers, D1 (Drizzle) for projects/teams/deployments, Durable Objects for build state and live log streaming.
 - Builds: Queues feed build jobs to Cloudflare Containers; artifacts and logs land in R2.
