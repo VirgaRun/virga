@@ -1,6 +1,8 @@
 import { createHash, createHmac, createSign, generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { collectGarbage } from "@virga/api";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getPlatformProxy } from "wrangler";
@@ -896,6 +898,190 @@ describe("team isolation", () => {
     expect(missing).toHaveLength(files.length);
     const finalize = await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST", token: otherToken });
     expect(finalize.status).toBe(409);
+  });
+});
+
+describe("the MCP server for AI agents", () => {
+  const MCP = `${CONTROL}/v1/mcp`;
+
+  async function connect(token = BOOTSTRAP) {
+    const transport = new StreamableHTTPClientTransport(new URL(MCP), {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+      fetch: (input, init) => worker.fetch(new Request(input as string, init), env, ctx),
+    });
+    const client = new McpClient({ name: "virga-test", version: "1.0.0" });
+    await client.connect(transport);
+    return client;
+  }
+  type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
+  const callTool = async (client: McpClient, name: string, args: Record<string, unknown> = {}) => {
+    const result = (await client.callTool({ name, arguments: args })) as ToolResult;
+    const text = result.content[0]?.text ?? "";
+    return { isError: result.isError === true, text, data: result.isError ? null : JSON.parse(text) };
+  };
+  const rpc = (body: unknown, headers: Record<string, string> = {}, token: string | undefined = BOOTSTRAP) =>
+    api("/v1/mcp", {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "content-type": "application/json", ...headers },
+      token,
+    });
+
+  it("speaks the protocol to the official client library", async () => {
+    const client = await connect();
+    expect(client.getServerVersion()).toMatchObject({ name: "virga" });
+    expect(client.getInstructions()).toContain("production");
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["whoami", "list_projects", "deploy_site", "promote_deployment", "set_env"]),
+    );
+    for (const tool of tools) {
+      expect(tool.description?.length, tool.name).toBeGreaterThan(20);
+      expect(tool.inputSchema.type).toBe("object");
+    }
+    // The tools that cannot be undone say so, for clients that ask before running them.
+    const destructive = tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name);
+    expect(destructive).toEqual(expect.arrayContaining(["remove_project", "remove_deployment", "remove_env"]));
+    expect((await callTool(client, "whoami")).data.team.slug).toBe("default");
+    await client.close();
+  });
+
+  it("deploys a small site, promotes it and shows it in the project", async () => {
+    const client = await connect();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3]);
+    const first = await callTool(client, "deploy_site", {
+      project: "mcp-site",
+      files: [
+        { path: "/index.html", content: "<h1>made by an agent</h1>" },
+        { path: "/pixel.png", content: png.toString("base64"), encoding: "base64" },
+      ],
+      routing: { redirects: [{ source: "/home", destination: "/" }] },
+    });
+    expect(first.isError).toBe(false);
+    const preview = first.data.deployment as { id: string; url: string; productionUrl: string | null };
+    expect(preview.productionUrl).toBeNull();
+    expect(await (await call(`${preview.url}/`, { token: "" })).text()).toBe("<h1>made by an agent</h1>");
+    const image = await call(`${preview.url}/pixel.png`, { token: "" });
+    expect(Buffer.from(await image.arrayBuffer()).equals(png)).toBe(true);
+    expect((await call(`${preview.url}/home`, { token: "", redirect: "manual" })).status).toBe(308);
+
+    const second = await callTool(client, "deploy_site", {
+      project: "mcp-site",
+      production: true,
+      files: [{ path: "/index.html", content: "<h1>version two</h1>" }],
+    });
+    const live = (second.data.deployment as { productionUrl: string }).productionUrl;
+    expect(await (await call(`${live}/`, { token: "" })).text()).toBe("<h1>version two</h1>");
+
+    // Rolling back is promoting the earlier deployment.
+    expect((await callTool(client, "promote_deployment", { deployment: preview.id })).isError).toBe(false);
+    expect(await (await call(`${live}/`, { token: "" })).text()).toBe("<h1>made by an agent</h1>");
+
+    const project = await callTool(client, "get_project", { project: "mcp-site" });
+    expect((project.data.deployments as unknown[]).length).toBe(2);
+    expect((await callTool(client, "get_deployment", { deployment: preview.id })).data.deployment.status).toBe("ready");
+    await client.close();
+  });
+
+  it("sets environment variables but never gives a value back", async () => {
+    const client = await connect();
+    const set = await callTool(client, "set_env", {
+      project: "mcp-site",
+      key: "AGENT_SECRET",
+      value: "do-not-echo-this",
+      targets: ["preview"],
+    });
+    expect(set.isError).toBe(false);
+    const listed = await callTool(client, "list_env", { project: "mcp-site" });
+    expect(listed.data.env).toEqual([expect.objectContaining({ key: "AGENT_SECRET", target: "preview" })]);
+    expect(set.text + listed.text).not.toContain("do-not-echo-this");
+    // It really was stored.
+    const values = (await (await api("/v1/projects/mcp-site/env?values=true")).json()) as { env: { value: string }[] };
+    expect(values.env[0]?.value).toBe("do-not-echo-this");
+    expect((await callTool(client, "remove_env", { project: "mcp-site", key: "AGENT_SECRET" })).isError).toBe(false);
+    await client.close();
+  });
+
+  it("reports a refusal as a tool result the agent can read", async () => {
+    const client = await connect();
+    const missing = await callTool(client, "get_project", { project: "no-such-project" });
+    expect(missing).toMatchObject({ isError: true, text: "Project not found." });
+    expect((await callTool(client, "get_project")).isError).toBe(true);
+    const tooMany = await callTool(client, "deploy_site", {
+      project: "mcp-big",
+      files: Array.from({ length: 201 }, (_, i) => ({ path: `/f${i}.txt`, content: "x" })),
+    });
+    expect(tooMany).toMatchObject({ isError: true });
+    expect(tooMany.text).toContain("command line");
+    const tooLarge = await callTool(client, "deploy_site", {
+      project: "mcp-big",
+      files: [{ path: "/index.html", content: "x".repeat(2 * 1024 * 1024 + 1) }],
+    });
+    expect(tooLarge.isError).toBe(true);
+    expect(
+      (
+        await callTool(client, "deploy_site", {
+          project: "mcp-big",
+          files: [{ path: "/a.bin", content: "!!", encoding: "base64" }],
+        })
+      ).isError,
+    ).toBe(true);
+    await expect(client.callTool({ name: "no_such_tool", arguments: {} })).rejects.toThrow(/Unknown tool/);
+    // Nothing was created by the refused calls.
+    expect((await api("/v1/projects/mcp-big")).status).toBe(404);
+    await client.close();
+  });
+
+  it("does what the token may do and no more", async () => {
+    await expect(connect("vrg_not-a-real-token")).rejects.toThrow();
+    // A token issued to a workflow can deploy to its own project over the API,
+    // and the tools give it nothing beyond that.
+    await env.DB.prepare(
+      `INSERT INTO api_tokens (id, team_id, name, token_hash, created_at, expires_at, scope_project_id, scope_repo, scope_preview_only)
+       SELECT 'mcpscoped', team_id, 'scoped', ?, ?, ?, id, 'acme/mcp', 0 FROM projects WHERE name = 'mcp-site'`,
+    )
+      .bind(sha("vrg_mcpscoped"), Date.now(), Date.now() + 600_000)
+      .run();
+    const scoped = await connect("vrg_mcpscoped");
+    expect((await callTool(scoped, "list_projects")).isError).toBe(true);
+    expect((await callTool(scoped, "remove_project", { project: "mcp-site" })).isError).toBe(true);
+    expect((await callTool(scoped, "set_env", { project: "mcp-site", key: "X", value: "y" })).isError).toBe(true);
+    expect((await callTool(scoped, "promote_deployment", { deployment: "anything" })).isError).toBe(true);
+    expect((await callTool(scoped, "get_project", { project: "mcp-site" })).isError).toBe(false);
+    await scoped.close();
+    expect((await api("/v1/projects/mcp-site")).status).toBe(200);
+  });
+
+  it("refuses requests that are not from an MCP client with a token", async () => {
+    const init = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } },
+    };
+    const noToken = await rpc(init, {}, "");
+    expect(noToken.status).toBe(401);
+    expect(noToken.headers.get("www-authenticate")).toBe("Bearer");
+    expect((await rpc(init, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await rpc(init, { origin: CONTROL })).status).toBe(200);
+    expect((await api("/v1/mcp")).status).toBe(405);
+    expect((await api("/v1/mcp", { method: "DELETE" })).status).toBe(405);
+    expect((await rpc([init])).status).toBe(400);
+    expect((await rpc({ hello: "world" })).status).toBe(400);
+    expect((await rpc({ jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
+    const unknown = (await (await rpc({ jsonrpc: "2.0", id: 2, method: "resources/list" })).json()) as {
+      error: { code: number };
+    };
+    expect(unknown.error.code).toBe(-32601);
+    // An older and an unknown protocol version.
+    const old = (await (await rpc({ ...init, params: { ...init.params, protocolVersion: "2024-11-05" } })).json()) as {
+      result: { protocolVersion: string };
+    };
+    expect(old.result.protocolVersion).toBe("2024-11-05");
+    const future = (await (
+      await rpc({ ...init, params: { ...init.params, protocolVersion: "2099-01-01" } })
+    ).json()) as { result: { protocolVersion: string } };
+    expect(future.result.protocolVersion).toBe("2025-11-25");
   });
 });
 
