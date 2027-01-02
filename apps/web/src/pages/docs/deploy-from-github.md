@@ -19,6 +19,8 @@ The build runs in GitHub Actions, in your own repository, with whatever commands
 
    or in the dashboard, under the project's **Settings → GitHub Repositories**.
 
+   Add `--production-branch main` to let only that branch deploy to production. Workflows on other branches, and on pull requests, can then only create previews, whatever the workflow file says.
+
 2. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables** and add a variable `VIRGA_API_URL` with your dashboard address, for example `https://virga.example.com`.
 3. Add `.github/workflows/deploy.yml`:
 
@@ -52,6 +54,12 @@ jobs:
 ```
 
 There is no secret to store. On each run GitHub signs a statement of which repository the workflow belongs to; Virga checks it and hands back access that lasts fifteen minutes and covers this one project.
+
+### What Virga checks
+
+- The statement is signed by GitHub, is meant for your Virga server and no other, and has not expired.
+- The repository is one you connected to this project. Virga remembers GitHub's permanent id for it, so if the name is ever taken over by a different repository, that one is refused until you connect it again.
+- If you named a production branch, the workflow runs on it before it may deploy to production.
 
 ### With a token instead
 
@@ -88,7 +96,6 @@ GitHub gives neither secrets nor a usable identity to workflows started by a pul
 ## What is not here yet
 
 - Adding the workflow file for you. Today you connect the repository and add the file yourself.
-- Limiting a connected repository to one branch. Use GitHub's branch protection for production.
 - Builds that run on Virga's side instead of in GitHub Actions.
 
 Pin the action to a commit hash instead of `@main` if you want updates only when you choose them.

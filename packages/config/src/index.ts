@@ -186,7 +186,8 @@ export interface GitMeta {
 const GIT_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const GIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** A branch or tag name: printable, with none of the characters Git forbids in a ref. */
-function isGitRef(ref: string): boolean {
+/** Whether a string is safe to store and show as a branch or tag name. */
+export function isGitRef(ref: string): boolean {
   if (ref.length === 0 || ref.length > 255) return false;
   for (const ch of ref) {
     const code = ch.charCodeAt(0);

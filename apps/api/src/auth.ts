@@ -43,7 +43,13 @@ async function authenticate(c: Parameters<MiddlewareHandler<AppEnv>>[0]): Promis
         teamId: row.teamId,
         userId: row.userId,
         via: "token",
-        ...(row.scopeProjectId ? { scopeProjectId: row.scopeProjectId, scopeRepo: row.scopeRepo ?? undefined } : {}),
+        ...(row.scopeProjectId
+          ? {
+              scopeProjectId: row.scopeProjectId,
+              scopeRepo: row.scopeRepo ?? undefined,
+              scopePreviewOnly: row.scopePreviewOnly ?? false,
+            }
+          : {}),
       };
     }
     const bootstrap = c.env.VIRGA_BOOTSTRAP_TOKEN;

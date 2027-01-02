@@ -125,8 +125,9 @@ export const openapi = {
         responses: {
           "201": json({
             type: "object",
-            required: ["token", "expiresAt", "project", "repository"],
+            required: ["token", "expiresAt", "project", "repository", "previewOnly"],
             properties: {
+              previewOnly: { type: "boolean" },
               token: { type: "string" },
               expiresAt: { type: "integer" },
               project: { type: "string" },
@@ -135,7 +136,9 @@ export const openapi = {
           }),
           "400": error("token and project are required."),
           "401": error("The identity token is not valid for this server."),
-          "403": error("The repository is not connected to the project."),
+          "403": error(
+            "The repository is not connected to the project, or is no longer the repository that was connected.",
+          ),
         },
       },
     },
@@ -192,7 +195,13 @@ export const openapi = {
               schema: {
                 type: "object",
                 required: ["repo"],
-                properties: { repo: { type: "string", description: "owner/name" } },
+                properties: {
+                  repo: { type: "string", description: "owner/name" },
+                  productionBranch: {
+                    type: ["string", "null"],
+                    description: "If set, only this branch may deploy to production; other branches get previews.",
+                  },
+                },
               },
             },
           },
@@ -293,8 +302,12 @@ export const openapi = {
                 type: "array",
                 items: {
                   type: "object",
-                  required: ["repo", "createdAt"],
-                  properties: { repo: { type: "string" }, createdAt: { type: "integer" } },
+                  required: ["repo", "productionBranch", "createdAt"],
+                  properties: {
+                    repo: { type: "string" },
+                    productionBranch: { type: ["string", "null"] },
+                    createdAt: { type: "integer" },
+                  },
                 },
               },
             },

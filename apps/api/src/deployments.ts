@@ -1,4 +1,5 @@
 import {
+  isGitRef,
   isSha256,
   MAX_FILE_SIZE_BYTES,
   type ManifestFile,
@@ -147,13 +148,31 @@ projectRoutes.post("/:name/repositories", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { repo?: unknown } | null;
   const repo = normalizeGitRepo(body?.repo);
   if (!repo) throw new HttpError(400, 'Give the repository as "owner/name".');
+  const branch = (body as { productionBranch?: unknown }).productionBranch;
+  let productionBranch: string | null = null;
+  if (branch !== undefined && branch !== null && branch !== "") {
+    if (typeof branch !== "string" || !isGitRef(branch) || branch.startsWith("refs/")) {
+      throw new HttpError(400, 'productionBranch must be a branch name such as "main".');
+    }
+    productionBranch = branch;
+  }
   const createdAt = Date.now();
+  // Connecting again updates the branch rule and forgets the pinned id, which
+  // is how a deliberately replaced repository is accepted.
   await c
     .get("db")
     .insert(projectRepositories)
-    .values({ projectId: project.id, repo, teamId: project.teamId, createdAt })
-    .onConflictDoNothing();
-  return c.json({ repository: { repo } }, 201);
+    .values({ projectId: project.id, repo, teamId: project.teamId, createdAt, productionBranch })
+    .onConflictDoUpdate({
+      target: [projectRepositories.projectId, projectRepositories.repo],
+      set: { productionBranch, repoId: null },
+    });
+  // Tokens issued under the previous rule stop working now.
+  await c
+    .get("db")
+    .delete(apiTokens)
+    .where(and(eq(apiTokens.scopeProjectId, project.id), eq(apiTokens.scopeRepo, repo)));
+  return c.json({ repository: { repo, productionBranch } }, 201);
 });
 
 projectRoutes.delete("/:name/repositories", async (c) => {
@@ -296,7 +315,7 @@ projectRoutes.get("/:name", async (c) => {
         where: eq(projectRepositories.projectId, project.id),
         orderBy: projectRepositories.repo,
       })
-    ).map((row) => ({ repo: row.repo, createdAt: row.createdAt })),
+    ).map((row) => ({ repo: row.repo, productionBranch: row.productionBranch, createdAt: row.createdAt })),
   });
 });
 
@@ -341,6 +360,9 @@ deploymentRoutes.post("/", async (c) => {
   const project = await db.query.projects.findFirst({ where: eq(projects.name, name) });
   if (principal.scopeProjectId && project?.id !== principal.scopeProjectId) {
     throw new HttpError(403, "This token can only deploy to its own project.");
+  }
+  if (principal.scopePreviewOnly && target === "production") {
+    throw new HttpError(403, "This branch may not deploy to production for this project. Deploy a preview instead.");
   }
   if (!project || project.teamId !== teamId) {
     throw new HttpError(409, `The project name "${name}" is already taken.`);
@@ -396,6 +418,10 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
   if (!project) throw new HttpError(404, "Deployment not found.");
   if (deployment.status === "ready") return c.json({ deployment: present(c, deployment, project) });
   if (deployment.status !== "uploading") throw new HttpError(409, "This deployment failed and cannot be finalized.");
+  // Finalizing a production deployment is what puts it live.
+  if (c.get("principal").scopePreviewOnly && deployment.target === "production") {
+    throw new HttpError(403, "This branch may not deploy to production for this project.");
+  }
 
   const pending = await c.env.BUCKET.get(pendingManifestKey(deployment.id));
   if (!pending) throw new HttpError(409, "The deployment's file list is gone. Start a new deployment.");

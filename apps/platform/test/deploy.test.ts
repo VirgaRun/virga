@@ -367,6 +367,7 @@ describe("deploying from GitHub Actions without a stored token", () => {
       exp: now() + 300,
       nbf: now() - 10,
       repository: "Acme/Site",
+      repository_id: "1001",
       sha: "d".repeat(40),
       ref: "refs/heads/main",
       ...claims,
@@ -444,6 +445,66 @@ describe("deploying from GitHub Actions without a stored token", () => {
     // Not shown among the team's own tokens.
     const listed = (await (await api("/v1/tokens")).json()) as { tokens: { name: string }[] };
     expect(listed.tokens.some((t) => t.name.startsWith("GitHub Actions"))).toBe(false);
+  });
+
+  it("refuses a different repository that has taken over a connected name", async () => {
+    // The first deploy above pinned id 1001 to acme/site.
+    expect((await exchange(identity({ repository_id: "2002" }))).status).toBe(403);
+    expect((await exchange(identity({ repository_id: undefined }))).status).toBe(401);
+    expect((await exchange(identity())).status).toBe(201);
+    // Connecting again is the deliberate way to accept the new repository.
+    expect((await api("/v1/projects/oidc-site/repositories", json({ repo: "acme/site" }))).status).toBe(201);
+    expect((await exchange(identity({ repository_id: "2002" }))).status).toBe(201);
+    expect((await exchange(identity())).status).toBe(403);
+    expect((await api("/v1/projects/oidc-site/repositories", json({ repo: "acme/site" }))).status).toBe(201);
+  });
+
+  it("keeps production to one branch when the connection says so", async () => {
+    const connect = (productionBranch: unknown) =>
+      api("/v1/projects/oidc-site/repositories", json({ repo: "acme/site", productionBranch }));
+    expect((await connect("refs/heads/main")).status).toBe(400);
+    expect((await connect("bad branch")).status).toBe(400);
+    const before = ((await (await exchange(identity())).json()) as { token: string }).token;
+    expect((await connect("main")).status).toBe(201);
+    // Changing the rule revokes what was issued under the old one.
+    expect((await api("/v1/projects/oidc-site", { token: before })).status).toBe(401);
+
+    const page = { "/index.html": "<h1>branch rule</h1>" };
+    const create = (token: string, target: string) =>
+      api("/v1/deployments", { ...json({ project: "oidc-site", target, files: manifest(page) }), token });
+    const tokenFor = async (ref: string) => {
+      const res = await exchange(identity({ ref }));
+      expect(res.status).toBe(201);
+      return (await res.json()) as { token: string; previewOnly: boolean };
+    };
+
+    const feature = await tokenFor("refs/heads/feature");
+    expect(feature.previewOnly).toBe(true);
+    expect((await create(feature.token, "production")).status).toBe(403);
+    expect((await create(feature.token, "preview")).status).toBe(201);
+    // A pull request, and a tag that shares the branch's name, are not the branch.
+    expect((await tokenFor("refs/pull/7/merge")).previewOnly).toBe(true);
+    expect((await tokenFor("refs/tags/main")).previewOnly).toBe(true);
+
+    const main = await tokenFor("refs/heads/main");
+    expect(main.previewOnly).toBe(false);
+    const created = await create(main.token, "production");
+    expect(created.status).toBe(201);
+    // A preview-only token cannot put someone else's production deployment live.
+    const { deployment } = (await created.json()) as { deployment: { id: string } };
+    expect((await upload(page["/index.html"], main.token)).status).toBe(201);
+    expect(
+      (await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST", token: feature.token })).status,
+    ).toBe(403);
+    expect((await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST", token: main.token })).status).toBe(
+      200,
+    );
+
+    const detail = (await (await api("/v1/projects/oidc-site")).json()) as {
+      repositories: { repo: string; productionBranch: string | null }[];
+    };
+    expect(detail.repositories).toEqual([expect.objectContaining({ repo: "acme/site", productionBranch: "main" })]);
+    expect((await connect(null)).status).toBe(201);
   });
 
   it("stops working when the repository is disconnected, and when it expires", async () => {
