@@ -23,7 +23,7 @@ Virga finds what to upload by itself. The first match wins:
 3. `.vercel/output/static`, the result of `vercel build`
 4. the current directory
 
-If your `vercel.json` has settings Virga does not apply yet, the CLI names them before it deploys. It never ignores them silently.
+Redirects, rewrites, headers, `cleanUrls` and `trailingSlash` from your `vercel.json` are applied as they are. If the file has settings Virga does not apply yet, the CLI names them before it deploys. It never ignores them silently.
 
 ## Commands
 
@@ -48,13 +48,13 @@ If your `vercel.json` has settings Virga does not apply yet, the CLI names them 
 
 ## `vercel.json`
 
-| Setting                                                        | Status                                                                       |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `outputDirectory`                                              | Applied                                                                      |
-| `redirects`, `rewrites`, `headers`                             | Planned next; the CLI warns                                                  |
-| `cleanUrls`, `trailingSlash`                                   | Planned next; the CLI warns. Virga already serves `/about` from `about.html` |
-| `buildCommand`, `installCommand`, `framework`, `ignoreCommand` | Planned, with builds                                                         |
-| `functions`, `crons`, `regions`, `images`                      | Planned, with server-side code                                               |
+| Setting                                                        | Status                                                                                           |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `outputDirectory`                                              | Applied                                                                                          |
+| `redirects`, `rewrites`, `headers`                             | Applied. Rules with `has` or `missing`, and rewrites to another site, are skipped with a warning |
+| `cleanUrls`, `trailingSlash`                                   | Applied                                                                                          |
+| `buildCommand`, `installCommand`, `framework`, `ignoreCommand` | Planned, with builds                                                                             |
+| `functions`, `crons`, `regions`, `images`                      | Planned, with server-side code                                                                   |
 
 ## The platform
 

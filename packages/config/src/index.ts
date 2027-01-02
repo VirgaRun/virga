@@ -141,12 +141,7 @@ export interface VercelConfig {
 
 /** `vercel.json` keys that change how a site is built or served, and are not applied yet. */
 const VERCEL_KEYS_NOT_APPLIED = [
-  "redirects",
-  "rewrites",
-  "headers",
   "routes",
-  "cleanUrls",
-  "trailingSlash",
   "functions",
   "crons",
   "regions",
@@ -213,3 +208,5 @@ export function parseGitMeta(input: unknown): { git: GitMeta | null } | { error:
   if (typeof ref !== "string" || !isGitRef(ref)) return { error: "git.ref must be a branch or tag name." };
   return { git: { repo, sha, ref } };
 }
+
+export * from "./routing";

@@ -1,3 +1,4 @@
+import type { RoutingRules } from "@virga/config";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./schema";
 
@@ -22,8 +23,30 @@ export interface HostRecord {
   production: boolean;
 }
 
-/** Shape stored in KV under `manifest:<deploymentId>`: URL path to [sha256, size]. */
+/** URL path to [sha256, size]. Every path starts with "/". */
 export type StoredManifest = Record<string, [sha256: string, size: number]>;
+
+/** A deployment as the router needs it: its files and, if it has any, its routing rules. */
+export interface StoredDeployment {
+  files: StoredManifest;
+  routing: RoutingRules | null;
+}
+
+/**
+ * Serialise for KV under `manifest:<deploymentId>`. A deployment without
+ * routing rules is stored as the bare file map, which is also the only shape
+ * older deployments have.
+ */
+export function packDeployment(deployment: StoredDeployment): string {
+  return JSON.stringify(deployment.routing ? { v: 2, ...deployment } : deployment.files);
+}
+
+/** Read either stored shape. File paths start with "/", so a "v" key cannot be a file. */
+export function unpackDeployment(raw: unknown): StoredDeployment {
+  const value = raw as { v?: unknown; files?: StoredManifest; routing?: RoutingRules };
+  if (value.v === 2 && value.files) return { files: value.files, routing: value.routing ?? null };
+  return { files: raw as StoredManifest, routing: null };
+}
 
 export const hostKey = (hostname: string) => `host:${hostname}`;
 export const manifestKey = (deploymentId: string) => `manifest:${deploymentId}`;

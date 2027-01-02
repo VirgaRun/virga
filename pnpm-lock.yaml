@@ -259,6 +259,9 @@ importers:
 
   apps/router:
     dependencies:
+      '@virga/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@virga/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -305,6 +308,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@virga/config':
+        specifier: workspace:*
+        version: link:../config
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261229.1)

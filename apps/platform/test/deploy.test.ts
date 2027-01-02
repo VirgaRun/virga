@@ -119,6 +119,120 @@ describe("auth", () => {
   });
 });
 
+describe("routing rules from vercel.json", () => {
+  const PAGES: Record<string, string> = {
+    "/index.html": "<h1>rules home</h1>",
+    "/about.html": "<h1>rules about</h1>",
+    "/docs/index.html": "<h1>rules docs</h1>",
+    "/assets/app.js": "console.log('rules')",
+  };
+
+  async function deployWith(project: string, routing: object, site = PAGES) {
+    const created = await api("/v1/deployments", json({ project, target: "preview", files: manifest(site), routing }));
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as { deployment: { id: string }; missing: string[]; warnings: string[] };
+    for (const content of Object.values(site)) {
+      if (body.missing.includes(sha(content))) expect((await upload(content)).status).toBe(201);
+    }
+    const done = await api(`/v1/deployments/${body.deployment.id}/finalize`, { method: "POST" });
+    const { deployment } = (await done.json()) as { deployment: { url: string } };
+    const get = (path: string) => call(deployment.url + path, { token: "", redirect: "manual" });
+    return { get, warnings: body.warnings };
+  }
+
+  it("applies redirects, keeping the query string", async () => {
+    const { get } = await deployWith("rules-redirects", {
+      redirects: [
+        { source: "/old", destination: "/about" },
+        { source: "/blog/:slug", destination: "/news/:slug", permanent: false },
+        { source: "/out/:path*", destination: "https://example.com/:path*", statusCode: 301 },
+        { source: "/go/(.*)", destination: "/$1" },
+      ],
+    });
+    const old = await get("/old?ref=1");
+    expect(old.status).toBe(308);
+    expect(old.headers.get("location")).toBe("/about?ref=1");
+    const blog = await get("/blog/hello");
+    expect(blog.status).toBe(307);
+    expect(blog.headers.get("location")).toBe("/news/hello");
+    const out = await get("/out/a/b");
+    expect(out.status).toBe(301);
+    expect(out.headers.get("location")).toBe("https://example.com/a/b");
+    // A captured value cannot send the visitor to another site.
+    expect((await get("/go//evil.example/x")).headers.get("location")).toBe("/evil.example/x");
+    expect((await get("/about")).status).toBe(200);
+  });
+
+  it("applies rewrites only when no file matches", async () => {
+    const { get } = await deployWith("rules-rewrites", {
+      rewrites: [
+        { source: "/app/(.*)", destination: "/index.html" },
+        { source: "/manual", destination: "/docs" },
+      ],
+    });
+    const deep = await get("/app/settings/profile");
+    expect(deep.status).toBe(200);
+    expect(await deep.text()).toBe(PAGES["/index.html"]);
+    expect(await (await get("/manual")).text()).toBe(PAGES["/docs/index.html"]);
+    expect(await (await get("/assets/app.js")).text()).toBe(PAGES["/assets/app.js"]);
+    expect((await get("/nothing")).status).toBe(404);
+  });
+
+  it("adds headers, but never replaces the ETag", async () => {
+    const { get } = await deployWith("rules-headers", {
+      headers: [
+        { source: "/assets/(.*)", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+        { source: "/(.*)", headers: [{ key: "X-Frame-Options", value: "DENY" }] },
+      ],
+    });
+    const asset = await get("/assets/app.js");
+    expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(asset.headers.get("x-frame-options")).toBe("DENY");
+    expect(asset.headers.get("etag")).toBe(`"${sha(PAGES["/assets/app.js"]!)}"`);
+    const home = await get("/");
+    expect(home.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    expect(home.headers.get("x-frame-options")).toBe("DENY");
+  });
+
+  it("applies cleanUrls and trailingSlash: false", async () => {
+    const { get } = await deployWith("rules-clean", { cleanUrls: true, trailingSlash: false });
+    const html = await get("/about.html");
+    expect(html.status).toBe(308);
+    expect(html.headers.get("location")).toBe("/about");
+    expect((await get("/docs/index.html")).headers.get("location")).toBe("/docs");
+    expect((await get("/docs/")).headers.get("location")).toBe("/docs");
+    expect(await (await get("/docs")).text()).toBe(PAGES["/docs/index.html"]);
+    expect(await (await get("/about")).text()).toBe(PAGES["/about.html"]);
+    expect((await get("/")).status).toBe(200);
+  });
+
+  it("applies trailingSlash: true", async () => {
+    const { get } = await deployWith("rules-slash", { trailingSlash: true });
+    const about = await get("/about");
+    expect(about.status).toBe(308);
+    expect(about.headers.get("location")).toBe("/about/");
+    expect(await (await get("/about/")).text()).toBe(PAGES["/about.html"]);
+    expect(await (await get("/docs/")).text()).toBe(PAGES["/docs/index.html"]);
+    expect((await get("/assets/app.js")).status).toBe(200);
+  });
+
+  it("reports skipped rules and rejects malformed ones", async () => {
+    const { warnings } = await deployWith("rules-warn", {
+      rewrites: [{ source: "/api/(.*)", destination: "https://api.example.com/$1" }],
+    });
+    expect(warnings).toHaveLength(1);
+    const bad = await api(
+      "/v1/deployments",
+      json({
+        project: "rules-bad",
+        files: manifest(PAGES),
+        routing: { redirects: [{ source: "nope", destination: "/" }] },
+      }),
+    );
+    expect(bad.status).toBe(400);
+  });
+});
+
 describe("Git metadata on a deployment", () => {
   const git = { repo: "acme/site", sha: "c".repeat(40), ref: "feat/page" };
   const create = (extra: object) =>

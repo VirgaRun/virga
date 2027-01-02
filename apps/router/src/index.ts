@@ -1,4 +1,5 @@
-import { blobKey, type HostRecord, hostKey, manifestKey, type StoredManifest } from "@virga/db";
+import { fillDestination, matchSource, type RoutingRules } from "@virga/config";
+import { blobKey, type HostRecord, hostKey, manifestKey, type StoredManifest, unpackDeployment } from "@virga/db";
 import { contentTypeFor } from "./content-type";
 
 export interface RouterEnv {
@@ -11,7 +12,8 @@ export interface RouterEnv {
 /**
  * Serve one request for a deployment hostname. This is the hot path for every
  * visitor of every hosted site, so it does exactly two KV reads (both cached
- * at the edge) and at most one R2 read.
+ * at the edge) and at most one R2 read. Routing rules travel inside the
+ * manifest, so applying them costs no extra read.
  */
 export async function handleDeploymentRequest(request: Request, env: RouterEnv, hostname: string): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -22,11 +24,9 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
   if (!host) return text("Deployment not found", 404);
 
   // Manifests are immutable once a deployment is ready, so cache them longer.
-  const manifest = await env.ROUTES.get<StoredManifest>(manifestKey(host.deploymentId), {
-    type: "json",
-    cacheTtl: 3600,
-  });
-  if (!manifest) return text("Deployment not found", 404);
+  const stored = await env.ROUTES.get(manifestKey(host.deploymentId), { type: "json", cacheTtl: 3600 });
+  if (!stored) return text("Deployment not found", 404);
+  const { files: manifest, routing } = unpackDeployment(stored);
 
   const url = new URL(request.url);
   let pathname: string;
@@ -36,10 +36,44 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
     return text("Bad request", 400);
   }
 
-  const match = resolve(manifest, pathname);
-  if (match?.redirect) {
-    url.pathname = url.pathname + "/";
-    return new Response(null, { status: 308, headers: { location: url.pathname + url.search } });
+  // Rules are matched against the path as the browser sent it, so a captured
+  // value goes into a destination still encoded.
+  const rawPath = url.pathname;
+  const redirect = (location: string, status = 308) => {
+    // Keep the visitor's query string unless the destination has its own.
+    const target = location.includes("?") ? location : location + url.search;
+    return new Response(null, { status, headers: { location: target } });
+  };
+
+  if (routing) {
+    for (const rule of routing.redirects) {
+      const params = matchSource(rule, rawPath);
+      if (params) return redirect(fillDestination(rule.to, params), rule.status);
+    }
+    const canonical = canonicalPath(rawPath, routing);
+    if (canonical !== rawPath) return redirect(canonical);
+  }
+
+  let match = resolve(manifest, pathname, routing);
+  if (match?.redirect) return redirect(rawPath + "/");
+
+  // Rewrites apply only when no file matches, as on Vercel, so a catch-all
+  // rewrite for a single-page app does not swallow its own assets.
+  if (!match?.path && routing) {
+    for (const rule of routing.rewrites) {
+      const params = matchSource(rule, rawPath);
+      if (!params) continue;
+      const destination = fillDestination(rule.to, params).split(/[?#]/)[0] as string;
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(destination);
+      } catch {
+        return text("Bad request", 400);
+      }
+      match = resolve(manifest, decoded, routing);
+      if (match?.redirect) match = { path: decoded + "/index.html" };
+      break;
+    }
   }
 
   let status = 200;
@@ -60,6 +94,14 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
     "cache-control": "public, max-age=0, must-revalidate",
     "x-content-type-options": "nosniff",
   });
+  if (routing) {
+    for (const rule of routing.headers) {
+      if (!matchSource(rule, rawPath)) continue;
+      for (const [name, value] of rule.headers) headers.set(name, value);
+    }
+    // The ETag is the content hash; a site's own rules must not replace it.
+    headers.set("etag", etag);
+  }
   if (!host.production) headers.set("x-robots-tag", "noindex");
 
   if (status === 200 && request.headers.get("if-none-match") === etag) {
@@ -76,17 +118,46 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
   return new Response(object.body, { status, headers });
 }
 
+/**
+ * The address a page should have under `cleanUrls` and `trailingSlash`, which
+ * mean what they do on Vercel. Returns the path unchanged when it is already
+ * right; the caller redirects otherwise.
+ */
+function canonicalPath(path: string, routing: RoutingRules): string {
+  let result = path;
+  if (routing.cleanUrls) {
+    if (result.endsWith("/index.html")) result = result.slice(0, -"index.html".length);
+    else if (result.endsWith(".html")) result = result.slice(0, -".html".length);
+  }
+  if (result === "/") return result;
+  if (routing.trailingSlash === false && result.endsWith("/")) return result.replace(/\/+$/, "") || "/";
+  // Only pages get a slash added: a path with a file extension is left alone.
+  if (routing.trailingSlash === true && !result.endsWith("/") && !/\.[^/]+$/.test(result)) return result + "/";
+  return result;
+}
+
 /** Map a URL path to a manifest entry: exact file, `.html`, or directory index. */
-function resolve(manifest: StoredManifest, pathname: string): { path?: string; redirect?: boolean } | null {
+function resolve(
+  manifest: StoredManifest,
+  pathname: string,
+  routing: RoutingRules | null = null,
+): { path?: string; redirect?: boolean } | null {
   if (pathname.endsWith("/")) {
     const index = pathname + "index.html";
-    return manifest[index] ? { path: index } : null;
+    if (manifest[index]) return { path: index };
+    // With trailingSlash on, "/about/" is the address of about.html.
+    const page = pathname.slice(0, -1) + ".html";
+    if (routing?.trailingSlash === true && pathname !== "/" && manifest[page]) return { path: page };
+    return null;
   }
   if (manifest[pathname]) return { path: pathname };
   if (manifest[pathname + ".html"]) return { path: pathname + ".html" };
-  // A directory requested without its trailing slash: redirect so that
-  // relative links inside the page resolve correctly.
-  if (manifest[pathname + "/index.html"]) return { redirect: true };
+  if (manifest[pathname + "/index.html"]) {
+    // With trailingSlash off, a directory is served at its slashless address.
+    if (routing?.trailingSlash === false) return { path: pathname + "/index.html" };
+    // Otherwise redirect to add the slash, so relative links in the page resolve.
+    return { redirect: true };
+  }
   return null;
 }
 
