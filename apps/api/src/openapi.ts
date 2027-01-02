@@ -162,6 +162,11 @@ export const openapi = {
               properties: {
                 deployment: ref("Deployment"),
                 missing: { type: "array", items: { type: "string" }, description: "Hashes not uploaded yet." },
+                warnings: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "Routing rules that were skipped, and why.",
+                },
               },
             },
             "Created",
@@ -374,6 +379,19 @@ export const openapi = {
           target: { enum: ["preview", "production"], default: "preview" },
           files: { type: "array", minItems: 1, maxItems: 20000, items: ref("ManifestFile") },
           git: ref("GitMeta"),
+          routing: ref("Routing"),
+        },
+      },
+      Routing: {
+        type: "object",
+        description:
+          "Routing rules, with the names and meaning they have in a vercel.json. Rules that cannot be honoured yet are skipped and reported in the response's warnings.",
+        properties: {
+          cleanUrls: { type: "boolean" },
+          trailingSlash: { type: "boolean" },
+          redirects: { type: "array", items: { type: "object" } },
+          rewrites: { type: "array", items: { type: "object" } },
+          headers: { type: "array", items: { type: "object" } },
         },
       },
       GitMeta: {

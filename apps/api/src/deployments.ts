@@ -4,6 +4,7 @@ import {
   type ManifestFile,
   parseGitMeta,
   parseManifest,
+  parseRouting,
   validateProjectName,
 } from "@virga/config";
 import {
@@ -14,8 +15,10 @@ import {
   type HostRecord,
   hostKey,
   manifestKey,
+  packDeployment,
   projects,
   type StoredManifest,
+  unpackDeployment,
 } from "@virga/db";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -150,6 +153,8 @@ deploymentRoutes.post("/", async (c) => {
   const parsedGit = parseGitMeta(body.git);
   if ("error" in parsedGit) throw new HttpError(400, parsedGit.error);
   const git = parsedGit.git;
+  const parsedRouting = parseRouting(body.routing);
+  if ("error" in parsedRouting) throw new HttpError(400, parsedRouting.error);
 
   await db.insert(projects).values({ id: randomId(), teamId, name, createdAt: Date.now() }).onConflictDoNothing();
   const project = await db.query.projects.findFirst({ where: eq(projects.name, name) });
@@ -164,7 +169,7 @@ deploymentRoutes.post("/", async (c) => {
     manifest[f.path] = [f.sha256, f.size];
     totalSize += f.size;
   }
-  await c.env.BUCKET.put(pendingManifestKey(id), JSON.stringify(manifest));
+  await c.env.BUCKET.put(pendingManifestKey(id), packDeployment({ files: manifest, routing: parsedRouting.routing }));
 
   const row: Deployment = {
     id,
@@ -186,7 +191,7 @@ deploymentRoutes.post("/", async (c) => {
   await db.insert(deployments).values(row);
 
   const missing = await findMissing(db, teamId, [...new Set(files.map((f) => f.sha256))]);
-  return c.json({ deployment: present(c, row, project), missing }, 201);
+  return c.json({ deployment: present(c, row, project), missing, warnings: parsedRouting.warnings }, 201);
 });
 
 // Step 3: every file is uploaded; make the deployment reachable.
@@ -205,7 +210,8 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
 
   const pending = await c.env.BUCKET.get(pendingManifestKey(deployment.id));
   if (!pending) throw new HttpError(409, "The deployment's file list is gone. Start a new deployment.");
-  const manifest = (await pending.json()) as StoredManifest;
+  const stored = unpackDeployment(await pending.json());
+  const manifest = stored.files;
 
   const hashes = [...new Set(Object.values(manifest).map(([sha256]) => sha256))];
   const missing = await findMissing(db, teamId, hashes);
@@ -217,7 +223,7 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
 
   // Manifest first, hostnames second: a hostname must never point at a
   // deployment whose manifest is not there yet.
-  await c.env.ROUTES.put(manifestKey(deployment.id), JSON.stringify(manifest));
+  await c.env.ROUTES.put(manifestKey(deployment.id), packDeployment(stored));
   const record = (production: boolean): string =>
     JSON.stringify({ deploymentId: deployment.id, teamId, production } satisfies HostRecord);
   await c.env.ROUTES.put(hostKey(deployment.hostname), record(false));

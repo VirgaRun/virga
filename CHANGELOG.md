@@ -25,4 +25,5 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - A "Migrate from Vercel" guide with the state of compatibility
 - A GitHub Action (`VirgaRun/virga/action`) that deploys on push and comments the preview address on pull requests
 - Deployments record the repository, branch and commit they came from; the dashboard links to the commit
+- Redirects, rewrites, response headers, `cleanUrls` and `trailingSlash`, read from `virga.json` or `vercel.json` with Vercel's syntax
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

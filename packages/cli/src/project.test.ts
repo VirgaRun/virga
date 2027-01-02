@@ -21,15 +21,27 @@ describe("resolveProject", () => {
     expect(await resolveProject(root)).toMatchObject({ name: "site", outputDirectory: "out", source: "virga.json" });
   });
 
-  it("reads outputDirectory from vercel.json and names what it cannot apply", async () => {
+  it("reads outputDirectory and routing from vercel.json, and names what it cannot apply", async () => {
+    const redirects = [{ source: "/old", destination: "/new" }];
     await writeFile(
       join(root, "vercel.json"),
-      JSON.stringify({ outputDirectory: "dist", cleanUrls: true, redirects: [], buildCommand: "npm run build" }),
+      JSON.stringify({ outputDirectory: "dist", cleanUrls: true, redirects, buildCommand: "npm run build", crons: [] }),
     );
     const project = await resolveProject(root);
     expect(project).toMatchObject({ outputDirectory: "dist", source: "vercel.json" });
+    expect(project.routing).toEqual({ cleanUrls: true, redirects });
     expect(project.warnings).toHaveLength(1);
-    expect(project.warnings[0]).toContain("redirects, cleanUrls, buildCommand");
+    expect(project.warnings[0]).toContain("crons, buildCommand");
+  });
+
+  it("stops on a routing rule that is malformed, and warns about one it must skip", async () => {
+    await writeFile(join(root, "vercel.json"), JSON.stringify({ redirects: [{ source: "old", destination: "/new" }] }));
+    await expect(resolveProject(root)).rejects.toThrow(/vercel.json: redirects\[0\]/);
+    await writeFile(
+      join(root, "vercel.json"),
+      JSON.stringify({ rewrites: [{ source: "/api/(.*)", destination: "https://api.example.com/$1" }] }),
+    );
+    expect((await resolveProject(root)).warnings[0]).toContain("not supported yet");
   });
 
   it("uses the output of `vercel build`, and warns about functions", async () => {

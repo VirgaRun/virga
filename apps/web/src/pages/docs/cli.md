@@ -51,6 +51,35 @@ Then `virga deploy`, or just `virga`, is enough.
 
 Without a `virga.json`, the CLI reads `outputDirectory` from your `vercel.json`, or uses `.vercel/output/static` if you have run `vercel build`. Settings it does not apply yet are named before the deploy. See [Migrate from Vercel](/docs/migrate-from-vercel/).
 
+### Redirects, rewrites and headers
+
+Add them to `virga.json` with the same names and syntax as in a `vercel.json`. If you have no `virga.json`, your `vercel.json` is used.
+
+```json
+{
+  "name": "my-site",
+  "outputDirectory": "dist",
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "redirects": [{ "source": "/blog/:slug", "destination": "/news/:slug" }],
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
+}
+```
+
+- **Redirects** run first. They are permanent (308) unless `"permanent": false` (307) or a `statusCode` is given. The visitor's query string is kept.
+- **Rewrites** apply only when no file matches the address, so the catch-all above serves a single-page app without hiding its assets.
+- **Headers** are added to the files they match.
+- `cleanUrls` redirects `/about.html` to `/about`. `trailingSlash` redirects to the form with (`true`) or without (`false`) a final slash.
+- `source` matches one path segment with `:name`, any number with `:name*`, and a custom pattern with `(regex)`.
+
+The rules belong to the deployment: rolling back also rolls back the rules.
+
 ### What is uploaded
 
 Everything in the directory except dotfiles (such as `.env` and `.git`), `node_modules`, and symbolic links. `.well-known` is the one dot directory that is uploaded.

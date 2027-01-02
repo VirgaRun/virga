@@ -6,6 +6,189 @@ import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
+// ../config/src/routing.ts
+var ROUTING_KEYS = ["redirects", "rewrites", "headers", "cleanUrls", "trailingSlash"];
+var MAX_ROUTING_RULES = 1024;
+var MAX_SOURCE_LENGTH = 4096;
+var MAX_DESTINATION_LENGTH = 4096;
+var REDIRECT_STATUSES = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
+var FORBIDDEN_HEADERS = /* @__PURE__ */ new Set(["content-length", "content-encoding", "transfer-encoding", "connection", "etag"]);
+var HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;
+function hasUnsafeCharacter(text, allowSpaces) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 127 || code < 32 ? !(allowSpaces && code === 9) : code === 32 && !allowSpaces) return true;
+  }
+  return false;
+}
+var escapeLiteral = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+function readGroup(source, start) {
+  let depth = 0;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === "\\") {
+      i++;
+    } else if (ch === "(") {
+      if (depth > 0 && source[i + 1] !== "?") return { error: "uses a nested capturing group; write it as (?:...)" };
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth === 0) {
+        const pattern = source.slice(start + 1, i);
+        if (pattern.length === 0) return { error: "has an empty group" };
+        if (pattern.startsWith("?")) return { error: "has a group that starts with ?" };
+        return { pattern, end: i + 1 };
+      }
+    }
+  }
+  return { error: "has an unclosed (" };
+}
+function compileSource(source) {
+  if (typeof source !== "string" || !source.startsWith("/")) return { error: "must be a string that starts with /" };
+  if (source.length > MAX_SOURCE_LENGTH) return { error: `is longer than ${MAX_SOURCE_LENGTH} characters` };
+  const keys = [];
+  let unnamed = 0;
+  let re = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    let name = null;
+    let pattern = null;
+    if (ch === ":") {
+      const match = /^[A-Za-z0-9_]+/.exec(source.slice(i + 1));
+      if (!match) return { error: "has a : that is not followed by a name" };
+      name = match[0];
+      i += 1 + name.length;
+    }
+    if (source[i] === "(" && (name !== null || ch === "(")) {
+      const group = readGroup(source, i);
+      if ("error" in group) return group;
+      pattern = group.pattern;
+      i = group.end;
+    }
+    if (name === null && pattern === null) {
+      if (ch === "\\" && i + 1 < source.length) {
+        re += escapeLiteral(source[i + 1]);
+        i += 2;
+      } else {
+        re += escapeLiteral(ch);
+        i++;
+      }
+      continue;
+    }
+    const key = name ?? String(unnamed++);
+    if (keys.includes(key)) return { error: `uses the name "${key}" twice` };
+    keys.push(key);
+    const segment = pattern ?? "[^/]+?";
+    const modifier = "*+?".includes(source[i] ?? " ") ? source[i++] : "";
+    const hasPrefix = re.endsWith("\\/") && (name !== null || modifier !== "");
+    if (hasPrefix) re = re.slice(0, -2);
+    const prefix = hasPrefix ? "\\/" : "";
+    const repeated = `(?:${segment})(?:\\/(?:${segment}))*`;
+    if (modifier === "*") re += `(?:${prefix}(${repeated}))?`;
+    else if (modifier === "+") re += `${prefix}(${repeated})`;
+    else if (modifier === "?") re += `(?:${prefix}(${segment}))?`;
+    else re += `${prefix}(${segment})`;
+  }
+  const full = `^${re}(?:\\/)?$`;
+  try {
+    new RegExp(full, "i");
+  } catch (e) {
+    return { error: `is not a valid pattern: ${e.message}` };
+  }
+  return { re: full, keys };
+}
+var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isExternal = (destination) => /^https?:\/\//i.test(destination);
+function checkDestination(value, allowExternal) {
+  if (typeof value !== "string" || value.length === 0) return "needs a destination";
+  if (value.length > MAX_DESTINATION_LENGTH)
+    return `has a destination longer than ${MAX_DESTINATION_LENGTH} characters`;
+  if (hasUnsafeCharacter(value, false)) return "has a destination with a space or control character";
+  if (value.startsWith("/") && !value.startsWith("//")) return null;
+  if (allowExternal && isExternal(value)) return null;
+  return allowExternal ? "has a destination that is neither a path nor an http(s) address" : "has a destination that is not a path";
+}
+function parseRouting(input) {
+  if (input === void 0 || input === null) return { routing: null, warnings: [] };
+  if (!isRecord(input)) return { error: "routing must be an object." };
+  const warnings = [];
+  const routing = { redirects: [], rewrites: [], headers: [] };
+  for (const key of ["cleanUrls", "trailingSlash"]) {
+    const value = input[key];
+    if (value === void 0) continue;
+    if (typeof value !== "boolean") return { error: `${key} must be true or false.` };
+    routing[key] = value;
+  }
+  const list = (key) => {
+    const value = input[key];
+    if (value === void 0) return [];
+    if (!Array.isArray(value)) return { error: `${key} must be a list.` };
+    return value;
+  };
+  for (const kind of ["redirects", "rewrites", "headers"]) {
+    const rules = list(kind);
+    if (!Array.isArray(rules)) return rules;
+    for (const [index, rule] of rules.entries()) {
+      const where = `${kind}[${index}]`;
+      if (!isRecord(rule)) return { error: `${where} must be an object.` };
+      const compiled = compileSource(rule.source);
+      if ("error" in compiled) return { error: `${where}: source ${compiled.error}.` };
+      if (rule.has !== void 0 || rule.missing !== void 0) {
+        warnings.push(`${where} is skipped: "has" and "missing" conditions are not supported yet.`);
+        continue;
+      }
+      if (kind === "headers") {
+        if (!Array.isArray(rule.headers) || rule.headers.length === 0)
+          return { error: `${where} needs a headers list.` };
+        const headers = [];
+        for (const header of rule.headers) {
+          if (!isRecord(header) || typeof header.key !== "string" || typeof header.value !== "string") {
+            return { error: `${where}: each header needs a key and a value.` };
+          }
+          if (!HEADER_NAME.test(header.key)) return { error: `${where}: "${header.key}" is not a valid header name.` };
+          if (FORBIDDEN_HEADERS.has(header.key.toLowerCase())) {
+            return { error: `${where}: the ${header.key} header cannot be set.` };
+          }
+          if (header.value.length > 4096 || hasUnsafeCharacter(header.value, true)) {
+            return { error: `${where}: the value of ${header.key} is too long or has a control character.` };
+          }
+          headers.push([header.key, header.value]);
+        }
+        routing.headers.push({ ...compiled, headers });
+        continue;
+      }
+      const problem = checkDestination(rule.destination, true);
+      if (problem) return { error: `${where} ${problem}.` };
+      const to = rule.destination;
+      if (kind === "rewrites") {
+        if (isExternal(to)) {
+          warnings.push(`${where} is skipped: rewrites to another site are not supported yet.`);
+          continue;
+        }
+        routing.rewrites.push({ ...compiled, to });
+        continue;
+      }
+      let status = rule.permanent === false ? 307 : 308;
+      if (rule.permanent !== void 0 && typeof rule.permanent !== "boolean") {
+        return { error: `${where}: permanent must be true or false.` };
+      }
+      if (rule.statusCode !== void 0) {
+        if (typeof rule.statusCode !== "number" || !REDIRECT_STATUSES.has(rule.statusCode)) {
+          return { error: `${where}: statusCode must be 301, 302, 303, 307 or 308.` };
+        }
+        status = rule.statusCode;
+      }
+      routing.redirects.push({ ...compiled, to, status });
+    }
+  }
+  const total = routing.redirects.length + routing.rewrites.length + routing.headers.length;
+  if (total > MAX_ROUTING_RULES)
+    return { error: `At most ${MAX_ROUTING_RULES} routing rules are allowed; found ${total}.` };
+  const empty = total === 0 && routing.cleanUrls === void 0 && routing.trailingSlash === void 0;
+  return { routing: empty ? null : routing, warnings };
+}
+
 // ../config/src/index.ts
 var MAX_PROJECT_NAME_LENGTH = 40;
 var MAX_FILES_PER_DEPLOYMENT = 2e4;
@@ -54,12 +237,7 @@ function parseProjectConfig(text) {
   return { config };
 }
 var VERCEL_KEYS_NOT_APPLIED = [
-  "redirects",
-  "rewrites",
-  "headers",
   "routes",
-  "cleanUrls",
-  "trailingSlash",
   "functions",
   "crons",
   "regions",
@@ -268,6 +446,16 @@ function deploymentIdFrom(input) {
 import { readFile as readFile3, stat as stat2 } from "node:fs/promises";
 import { join as join3 } from "node:path";
 var VERCEL_BUILD_OUTPUT = join3(".vercel", "output", "static");
+function readRouting(text, file, warnings) {
+  const raw = JSON.parse(text);
+  const routing = {};
+  for (const key of ROUTING_KEYS) if (raw[key] !== void 0) routing[key] = raw[key];
+  if (Object.keys(routing).length === 0) return void 0;
+  const parsed = parseRouting(routing);
+  if ("error" in parsed) throw new CliError(`${file}: ${parsed.error}`);
+  for (const warning of parsed.warnings) warnings.push(`${file}: ${warning}`);
+  return routing;
+}
 async function readIfPresent(path) {
   try {
     return await readFile3(path, "utf8");
@@ -280,17 +468,21 @@ async function resolveProject(root) {
   if (virga !== null) {
     const parsed = parseProjectConfig(virga);
     if ("error" in parsed) throw new CliError(parsed.error);
-    return { ...parsed.config, source: "virga.json", warnings: [] };
+    const warnings2 = [];
+    const routing2 = readRouting(virga, "virga.json", warnings2);
+    return { ...parsed.config, source: "virga.json", warnings: warnings2, routing: routing2 };
   }
   const warnings = [];
   let outputDirectory;
   let source = "defaults";
+  let routing;
   const vercel = await readIfPresent(join3(root, "vercel.json"));
   if (vercel !== null) {
     const parsed = parseVercelConfig(vercel);
     if ("error" in parsed) throw new CliError(parsed.error);
     source = "vercel.json";
     outputDirectory = parsed.config.outputDirectory;
+    routing = readRouting(vercel, "vercel.json", warnings);
     if (parsed.config.unsupported.length > 0) {
       warnings.push(
         `vercel.json settings that Virga does not apply yet: ${parsed.config.unsupported.join(", ")}. The site is deployed without them.`
@@ -310,7 +502,7 @@ async function resolveProject(root) {
       }
     }
   }
-  return { outputDirectory, source, warnings };
+  return { outputDirectory, source, warnings, routing };
 }
 
 // src/index.ts
@@ -484,7 +676,8 @@ async function deploy(dirArg, projectArg, prod) {
     project,
     target: prod ? "production" : "preview",
     files: files.map(({ path, sha256, size }) => ({ path, sha256, size })),
-    git: gitMetaFromEnv(process.env)
+    git: gitMetaFromEnv(process.env),
+    routing: config.routing
   });
   const byHash = new Map(files.map((f) => [f.sha256, f]));
   const queue = created.missing.map((sha256) => byHash.get(sha256));

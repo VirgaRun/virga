@@ -204,6 +204,7 @@ async function deploy(dirArg: string | undefined, projectArg: string | undefined
     target: prod ? "production" : "preview",
     files: files.map(({ path, sha256, size }) => ({ path, sha256, size })),
     git: gitMetaFromEnv(process.env),
+    routing: config.routing,
   });
 
   const byHash = new Map(files.map((f) => [f.sha256, f]));
