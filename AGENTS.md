@@ -63,7 +63,8 @@ These are security and correctness invariants. Changing one needs a deliberate d
 - **Environment variable values are secrets.** They are encrypted before they reach the database (`apps/api/src/envvars.ts`), returned only with `values=true`, and never logged, put in an error message or shown in the dashboard.
 - **Project-scoped tokens are closed by default.** `SCOPED_ALLOWED` in `apps/api/src/auth.ts` lists what they may call; a handler they can reach must also check the project (`findProject`, `checkScope`). Adding a route does not open it to them.
 - **Only `CONTROL_HOST` serves the dashboard and API** once it is set; every other hostname goes to the router. Never let a site's hostname fall through to the dashboard.
-- **The router stays small.** It runs on every request to every hosted site: no database queries, no extra subrequests. Routing rules are compiled by the API and travel inside the manifest for this reason.
+- **The router stays small.** It runs on every request to every hosted site: no database queries, and no subrequest other than the one a rewrite to another site needs. Routing rules are compiled by the API and travel inside the manifest for this reason.
+- **A visitor never chooses where a request is proxied.** The site of a rewrite to another site comes whole from the deployment's configuration, is checked at deploy time, and captured values are filled into the path and query only (`splitExternalDestination`).
 - **A redirect destination built from a captured value is normalised** (`fillDestination`), so a visitor can never be sent to `//another-site`.
 
 ## Conventions

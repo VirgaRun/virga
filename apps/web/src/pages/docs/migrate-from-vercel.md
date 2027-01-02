@@ -55,14 +55,14 @@ Redirects, rewrites, headers, `cleanUrls` and `trailingSlash` from your `vercel.
 
 ## `vercel.json`
 
-| Setting                                   | Status                                                                                                  |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `outputDirectory`                         | Applied                                                                                                 |
-| `redirects`, `rewrites`, `headers`        | Applied, including `has` and `missing` conditions. Rewrites to another site are skipped with a warning  |
-| `cleanUrls`, `trailingSlash`              | Applied                                                                                                 |
-| `buildCommand`, `framework`               | Applied: `virga build` runs the command, and `framework` picks the preset. Framework names are Vercel's |
-| `installCommand`, `ignoreCommand`         | Planned, with builds on Virga. Install dependencies yourself before `virga build`                       |
-| `functions`, `crons`, `regions`, `images` | Planned, with server-side code                                                                          |
+| Setting                                   | Status                                                                                                   |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `outputDirectory`                         | Applied                                                                                                  |
+| `redirects`, `rewrites`, `headers`        | Applied, including `has` and `missing` conditions. A rewrite to another site is proxied, with any method |
+| `cleanUrls`, `trailingSlash`              | Applied                                                                                                  |
+| `buildCommand`, `framework`               | Applied: `virga build` runs the command, and `framework` picks the preset. Framework names are Vercel's  |
+| `installCommand`, `ignoreCommand`         | Planned, with builds on Virga. Install dependencies yourself before `virga build`                        |
+| `functions`, `crons`, `regions`, `images` | Planned, with server-side code                                                                           |
 
 ## The platform
 
