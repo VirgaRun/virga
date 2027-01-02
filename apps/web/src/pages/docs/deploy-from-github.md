@@ -27,6 +27,7 @@ on:
 permissions:
   contents: read
   pull-requests: write # for the comment with the preview address
+  deployments: write # to show the deployment on GitHub
 
 jobs:
   deploy:
@@ -52,6 +53,7 @@ Leave out the build line for a site that needs no build, and `directory` if your
 - A push to the default branch makes a **production** deployment.
 - A pull request makes a **preview** deployment and comments its address. Later pushes update the same comment.
 - The deployment records the repository, branch and commit, and the dashboard links to the commit.
+- GitHub shows it as a deployment, with a "View deployment" button on the pull request.
 
 ## Inputs
 
@@ -64,6 +66,7 @@ Leave out the build line for a site that needs no build, and `directory` if your
 | `working-directory` | Where the project lives in the repository, for monorepos                              |
 | `production`        | `true`, `false`, or `auto` (the default: production for pushes to the default branch) |
 | `comment`           | `false` turns off the pull request comment                                            |
+| `github-deployment` | `false` stops recording a GitHub deployment                                           |
 
 Outputs: `url`, and `production` (`true` or `false`).
 
@@ -75,6 +78,5 @@ GitHub does not give secrets to workflows started by a pull request from a fork,
 
 - Setting this up from the dashboard by picking a repository. Today you add the workflow file yourself.
 - Builds that run on Virga's side instead of in GitHub Actions.
-- Deployment statuses on commits and in GitHub's "Environments" list.
 
 Pin the action to a commit hash instead of `@main` if you want updates only when you choose them.

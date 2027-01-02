@@ -1,6 +1,6 @@
 {
   "name": "virga",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Command line for Virga, the open-source deployment platform on Cloudflare.",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -8,7 +8,8 @@
     "virga": "./dist/virga.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "engines": {
     "node": ">=22"
@@ -31,5 +32,17 @@
     "directory": "packages/cli"
   },
   "bugs": "https://github.com/VirgaRun/virga/issues",
-  "homepage": "https://virga.run"
+  "homepage": "https://virga.run",
+  "keywords": [
+    "virga",
+    "deploy",
+    "cloudflare",
+    "workers",
+    "hosting",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }
