@@ -27,3 +27,4 @@ Previews of unreleased work should not be open to anyone who learns their addres
 - Anyone who can read the KV namespace can forge the cookie. They can also read every manifest, so this adds nothing to what that access already gives.
 - One shared password gives no record of who looked. Per-person access is what single sign-on (phase 5) is for.
 - No bypass for automation yet.
+- KV and the database cannot be changed together. Finalize and promote therefore read the setting again after they are done and rewrite their records if it changed meanwhile, and a setting change reads the project again before it rewrites. What remains is a promotion and a setting change within the same instant, where the production address can point at the earlier deployment until the next promotion; the database is right throughout.

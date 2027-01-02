@@ -45,7 +45,12 @@ const text = (value: unknown, name: string): string => {
   if (typeof value !== "string" || value.length === 0) throw new ToolError(`${name} is required.`);
   return value;
 };
-const seg = (value: unknown, name: string) => encodeURIComponent(text(value, name));
+const seg = (value: unknown, name: string) => {
+  const part = text(value, name);
+  // "." and ".." would be resolved as path steps and reach a different route.
+  if (part === "." || part === "..") throw new ToolError(`${name} is not valid.`);
+  return encodeURIComponent(part);
+};
 const str = (description: string) => ({ type: "string", description });
 const PROJECT = str("The project's name.");
 const TARGETS = {

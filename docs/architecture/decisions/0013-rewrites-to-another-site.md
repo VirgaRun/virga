@@ -32,4 +32,5 @@ Proxying has two risks. A proxy whose destination a visitor can influence is an 
 - The other site sees Cloudflare's addresses, not the visitor's. `X-Forwarded-For` is not added, because the router cannot vouch for a value the visitor may have sent.
 - Responses are not cached by Virga.
 - WebSocket upgrades are not proxied.
+- The name is checked, not what it resolves to. A public name that resolves to a private address is not a way into a network, because a Worker's requests leave from Cloudflare's network and cannot reach private addresses; an operator who connects the Worker to a private network must take this into account.
 - On a shared install, a site can use the platform as a relay to a fixed address of its owner's choosing. Rate limits for that belong to the hosted service.
