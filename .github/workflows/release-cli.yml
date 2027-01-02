@@ -2,6 +2,8 @@ name: Release CLI
 
 # Publishes the `virga` package to npm when a tag like cli-v0.1.0 is pushed.
 # The tag must match the version in packages/cli/package.json.
+# There is no stored npm token: the package on npmjs.com names this workflow
+# as its trusted publisher, and the job proves its identity to npm.
 on:
   push:
     tags: ["cli-v*"]
@@ -16,7 +18,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write # npm provenance: proves the package was built from this commit
+      id-token: write # proves to npm which workflow this is; also signs provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -24,7 +26,6 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-          registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - name: Tag matches the package version
         env:
@@ -37,8 +38,10 @@ jobs:
           fi
       - run: pnpm --filter virga test
       - run: pnpm --filter virga build
+      # pnpm writes the package as it will be published (workspace references
+      # resolved); npm, which knows trusted publishing, uploads it.
       - name: Publish
         working-directory: packages/cli
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm publish --no-git-checks --access public
+        run: |
+          pnpm pack --out virga.tgz
+          npx --yes npm@11 publish virga.tgz --access public --provenance
