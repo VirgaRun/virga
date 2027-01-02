@@ -3,6 +3,7 @@ import { and, eq, gt, isNull } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, Principal } from "./env";
+import { usableSecret } from "./placeholders";
 import { HttpError, randomId, randomToken, secretsEqual, sha256Hex } from "./util";
 
 const SESSION_COOKIE = "virga_session";
@@ -52,7 +53,8 @@ async function authenticate(c: Parameters<MiddlewareHandler<AppEnv>>[0]): Promis
           : {}),
       };
     }
-    const bootstrap = c.env.VIRGA_BOOTSTRAP_TOKEN;
+    // A published example value is not a token, except on the developer's own machine.
+    const bootstrap = usableSecret(c.env.VIRGA_BOOTSTRAP_TOKEN, c.req.url);
     if (bootstrap && bootstrap.length >= 16 && (await secretsEqual(token, bootstrap))) {
       return { teamId: await ensureDefaultTeam(db), userId: null, via: "bootstrap" };
     }

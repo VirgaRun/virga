@@ -9,6 +9,7 @@ import { githubRoutes } from "./github";
 import { addMcpRoute } from "./mcp";
 import { actionsAuthRoutes } from "./oidc";
 import { openapi } from "./openapi";
+import { isLocalRequest, isPlaceholderSecret } from "./placeholders";
 import { HttpError } from "./util";
 
 export { collectGarbage, type GarbageReport } from "./blobs";
@@ -42,7 +43,14 @@ export function createApi() {
       deployDomain: c.env.DEPLOY_DOMAIN?.trim().toLowerCase() || null,
       githubLogin: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
       githubApp: c.env.GITHUB_APP_SLUG ? { slug: c.env.GITHUB_APP_SLUG } : null,
-      envVars: encryptionConfigured(c.env),
+      envVars: encryptionConfigured(c.env, c.req.url),
+      // True when a secret still holds the example value from the repository,
+      // which this server refuses to use. The dashboard says so on the login page.
+      placeholderSecrets:
+        !isLocalRequest(c.req.url) &&
+        [c.env.VIRGA_BOOTSTRAP_TOKEN, c.env.VIRGA_ENV_KEY].some(
+          (value) => Boolean(value) && isPlaceholderSecret(value as string),
+        ),
     }),
   );
 
