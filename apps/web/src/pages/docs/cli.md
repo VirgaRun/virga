@@ -76,6 +76,7 @@ Add them to `virga.json` with the same names and syntax as in a `vercel.json`. I
 - **Rewrites** apply only when no file matches the address, so the catch-all above serves a single-page app without hiding its assets.
 - **Headers** are added to the files they match.
 - `cleanUrls` redirects `/about.html` to `/about`. `trailingSlash` redirects to the form with (`true`) or without (`false`) a final slash.
+- `has` and `missing` limit a rule by host, header, cookie or query parameter, as on Vercel.
 - `source` matches one path segment with `:name`, any number with `:name*`, and a custom pattern with `(regex)`.
 
 The rules belong to the deployment: rolling back also rolls back the rules.

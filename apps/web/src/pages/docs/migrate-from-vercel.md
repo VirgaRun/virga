@@ -50,13 +50,13 @@ Redirects, rewrites, headers, `cleanUrls` and `trailingSlash` from your `vercel.
 
 ## `vercel.json`
 
-| Setting                                                        | Status                                                                                           |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `outputDirectory`                                              | Applied                                                                                          |
-| `redirects`, `rewrites`, `headers`                             | Applied. Rules with `has` or `missing`, and rewrites to another site, are skipped with a warning |
-| `cleanUrls`, `trailingSlash`                                   | Applied                                                                                          |
-| `buildCommand`, `installCommand`, `framework`, `ignoreCommand` | Planned, with builds                                                                             |
-| `functions`, `crons`, `regions`, `images`                      | Planned, with server-side code                                                                   |
+| Setting                                                        | Status                                                                                                 |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `outputDirectory`                                              | Applied                                                                                                |
+| `redirects`, `rewrites`, `headers`                             | Applied, including `has` and `missing` conditions. Rewrites to another site are skipped with a warning |
+| `cleanUrls`, `trailingSlash`                                   | Applied                                                                                                |
+| `buildCommand`, `installCommand`, `framework`, `ignoreCommand` | Planned, with builds                                                                                   |
+| `functions`, `crons`, `regions`, `images`                      | Planned, with server-side code                                                                         |
 
 ## The platform
 

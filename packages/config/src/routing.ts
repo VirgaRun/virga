@@ -9,6 +9,32 @@ export interface CompiledSource {
   re: string;
   /** Name of each capture group, in order. Unnamed groups are "0", "1", ... */
   keys: string[];
+  /** Every one of these must hold for the rule to apply. */
+  has?: Condition[];
+  /** None of these may hold for the rule to apply. */
+  missing?: Condition[];
+}
+
+/**
+ * Something about the request other than its path. `v` is a regular
+ * expression source matched against the whole value; without it, a header,
+ * cookie or query parameter only has to be present.
+ */
+export interface Condition {
+  t: "host" | "header" | "cookie" | "query";
+  /** Header, cookie or query parameter name. Not used for "host". */
+  k?: string;
+  v?: string;
+}
+
+/** The parts of a request that rules can look at. */
+export interface RuleRequest {
+  /** URL path, still percent-encoded. */
+  path: string;
+  host: string;
+  header(name: string): string | null;
+  cookie(name: string): string | null;
+  query(name: string): string | null;
 }
 
 export interface RedirectRule extends CompiledSource {
@@ -36,6 +62,7 @@ export const ROUTING_KEYS = ["redirects", "rewrites", "headers", "cleanUrls", "t
 
 export const MAX_ROUTING_RULES = 1024;
 const MAX_SOURCE_LENGTH = 4096;
+const MAX_CONDITIONS_PER_RULE = 16;
 const MAX_DESTINATION_LENGTH = 4096;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 /** Headers the platform sets from the stored file; a rule may not override them. */
@@ -158,6 +185,44 @@ export function matchSource(rule: CompiledSource, pathname: string): Record<stri
   return params;
 }
 
+function conditionValue(condition: Condition, request: RuleRequest): string | null {
+  if (condition.t === "host") return request.host;
+  const key = condition.k ?? "";
+  if (condition.t === "header") return request.header(key);
+  if (condition.t === "cookie") return request.cookie(key);
+  return request.query(key);
+}
+
+/** Does the condition hold? Returns the named groups its pattern captured, or null. */
+function matchCondition(condition: Condition, request: RuleRequest): Record<string, string> | null {
+  const value = conditionValue(condition, request);
+  if (value === null) return null;
+  if (condition.v === undefined) return {};
+  const match = new RegExp(`^(?:${condition.v})$`).exec(value);
+  if (!match) return null;
+  const groups: Record<string, string> = {};
+  for (const [name, captured] of Object.entries(match.groups ?? {})) groups[name] = captured ?? "";
+  return groups;
+}
+
+/**
+ * Match a whole rule: its `source` against the path, then its `has` and
+ * `missing` conditions. Returns every captured value, or null.
+ */
+export function matchRule(rule: CompiledSource, request: RuleRequest): Record<string, string> | null {
+  const params = matchSource(rule, request.path);
+  if (!params) return null;
+  for (const condition of rule.missing ?? []) {
+    if (matchCondition(condition, request)) return null;
+  }
+  for (const condition of rule.has ?? []) {
+    const groups = matchCondition(condition, request);
+    if (!groups) return null;
+    Object.assign(params, groups);
+  }
+  return params;
+}
+
 /**
  * Put captured values into a destination: `:name` (optionally followed by
  * `*`, `+` or `?`) and `$1`-style references to unnamed groups.
@@ -172,6 +237,46 @@ export function fillDestination(to: string, params: Record<string, string>): str
   // A captured value must never turn a path into "//other-site.example",
   // which browsers read as an address on another site.
   return /^[/\\]/.test(filled) ? filled.replace(/^[/\\]+/, "/") : filled;
+}
+
+/** Validate the `has` or `missing` list of a rule. */
+function parseConditions(input: unknown, where: string): { conditions: Condition[] | undefined } | { error: string } {
+  if (input === undefined) return { conditions: undefined };
+  if (!Array.isArray(input)) return { error: `${where} must be a list.` };
+  if (input.length > MAX_CONDITIONS_PER_RULE) {
+    return { error: `${where} may hold at most ${MAX_CONDITIONS_PER_RULE} conditions.` };
+  }
+  const conditions: Condition[] = [];
+  for (const item of input) {
+    if (!isRecord(item)) return { error: `${where}: each condition must be an object.` };
+    const { type, key, value } = item;
+    if (type !== "host" && type !== "header" && type !== "cookie" && type !== "query") {
+      return { error: `${where}: type must be "host", "header", "cookie" or "query".` };
+    }
+    const condition: Condition = { t: type };
+    if (type === "host") {
+      if (typeof value !== "string") return { error: `${where}: a host condition needs a value.` };
+    } else {
+      if (typeof key !== "string" || key.length === 0 || key.length > 256 || hasUnsafeCharacter(key, false)) {
+        return { error: `${where}: a ${type} condition needs a key.` };
+      }
+      // Header names are case-insensitive; the router looks them up in lowercase.
+      condition.k = type === "header" ? key.toLowerCase() : key;
+    }
+    if (value !== undefined) {
+      if (typeof value !== "string" || value.length > MAX_SOURCE_LENGTH) {
+        return { error: `${where}: value must be a string of at most ${MAX_SOURCE_LENGTH} characters.` };
+      }
+      try {
+        new RegExp(`^(?:${value})$`);
+      } catch (e) {
+        return { error: `${where}: value is not a valid pattern: ${(e as Error).message}` };
+      }
+      condition.v = value;
+    }
+    conditions.push(condition);
+  }
+  return { conditions: conditions.length > 0 ? conditions : undefined };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -223,12 +328,15 @@ export function parseRouting(input: unknown): { routing: RoutingRules | null; wa
     for (const [index, rule] of rules.entries()) {
       const where = `${kind}[${index}]`;
       if (!isRecord(rule)) return { error: `${where} must be an object.` };
-      const compiled = compileSource(rule.source);
-      if ("error" in compiled) return { error: `${where}: source ${compiled.error}.` };
-      if (rule.has !== undefined || rule.missing !== undefined) {
-        warnings.push(`${where} is skipped: "has" and "missing" conditions are not supported yet.`);
-        continue;
-      }
+      const source = compileSource(rule.source);
+      if ("error" in source) return { error: `${where}: source ${source.error}.` };
+      const has = parseConditions(rule.has, `${where}.has`);
+      if ("error" in has) return has;
+      const missing = parseConditions(rule.missing, `${where}.missing`);
+      if ("error" in missing) return missing;
+      const compiled: CompiledSource = { ...source };
+      if (has.conditions) compiled.has = has.conditions;
+      if (missing.conditions) compiled.missing = missing.conditions;
 
       if (kind === "headers") {
         if (!Array.isArray(rule.headers) || rule.headers.length === 0)

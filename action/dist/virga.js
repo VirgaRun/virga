@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 var ROUTING_KEYS = ["redirects", "rewrites", "headers", "cleanUrls", "trailingSlash"];
 var MAX_ROUTING_RULES = 1024;
 var MAX_SOURCE_LENGTH = 4096;
+var MAX_CONDITIONS_PER_RULE = 16;
 var MAX_DESTINATION_LENGTH = 4096;
 var REDIRECT_STATUSES = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
 var FORBIDDEN_HEADERS = /* @__PURE__ */ new Set(["content-length", "content-encoding", "transfer-encoding", "connection", "etag"]);
@@ -98,6 +99,43 @@ function compileSource(source) {
   }
   return { re: full, keys };
 }
+function parseConditions(input, where) {
+  if (input === void 0) return { conditions: void 0 };
+  if (!Array.isArray(input)) return { error: `${where} must be a list.` };
+  if (input.length > MAX_CONDITIONS_PER_RULE) {
+    return { error: `${where} may hold at most ${MAX_CONDITIONS_PER_RULE} conditions.` };
+  }
+  const conditions = [];
+  for (const item of input) {
+    if (!isRecord(item)) return { error: `${where}: each condition must be an object.` };
+    const { type, key, value } = item;
+    if (type !== "host" && type !== "header" && type !== "cookie" && type !== "query") {
+      return { error: `${where}: type must be "host", "header", "cookie" or "query".` };
+    }
+    const condition = { t: type };
+    if (type === "host") {
+      if (typeof value !== "string") return { error: `${where}: a host condition needs a value.` };
+    } else {
+      if (typeof key !== "string" || key.length === 0 || key.length > 256 || hasUnsafeCharacter(key, false)) {
+        return { error: `${where}: a ${type} condition needs a key.` };
+      }
+      condition.k = type === "header" ? key.toLowerCase() : key;
+    }
+    if (value !== void 0) {
+      if (typeof value !== "string" || value.length > MAX_SOURCE_LENGTH) {
+        return { error: `${where}: value must be a string of at most ${MAX_SOURCE_LENGTH} characters.` };
+      }
+      try {
+        new RegExp(`^(?:${value})$`);
+      } catch (e) {
+        return { error: `${where}: value is not a valid pattern: ${e.message}` };
+      }
+      condition.v = value;
+    }
+    conditions.push(condition);
+  }
+  return { conditions: conditions.length > 0 ? conditions : void 0 };
+}
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isExternal = (destination) => /^https?:\/\//i.test(destination);
 function checkDestination(value, allowExternal) {
@@ -132,12 +170,15 @@ function parseRouting(input) {
     for (const [index, rule] of rules.entries()) {
       const where = `${kind}[${index}]`;
       if (!isRecord(rule)) return { error: `${where} must be an object.` };
-      const compiled = compileSource(rule.source);
-      if ("error" in compiled) return { error: `${where}: source ${compiled.error}.` };
-      if (rule.has !== void 0 || rule.missing !== void 0) {
-        warnings.push(`${where} is skipped: "has" and "missing" conditions are not supported yet.`);
-        continue;
-      }
+      const source = compileSource(rule.source);
+      if ("error" in source) return { error: `${where}: source ${source.error}.` };
+      const has = parseConditions(rule.has, `${where}.has`);
+      if ("error" in has) return has;
+      const missing = parseConditions(rule.missing, `${where}.missing`);
+      if ("error" in missing) return missing;
+      const compiled = { ...source };
+      if (has.conditions) compiled.has = has.conditions;
+      if (missing.conditions) compiled.missing = missing.conditions;
       if (kind === "headers") {
         if (!Array.isArray(rule.headers) || rule.headers.length === 0)
           return { error: `${where} needs a headers list.` };
