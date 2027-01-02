@@ -37,7 +37,7 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - Framework detection: `virga` deploys the build output of Astro, Vite, Next.js (static export), SvelteKit, Nuxt, Gatsby, Docusaurus, VitePress, Eleventy, Hugo and others with no configuration, and refuses to upload a project that has not been built
 - `virga build`, and `buildCommand` and `framework` in `virga.json` and `vercel.json`
 - The server refuses the example secrets from the repository on any real hostname, and the login page says so. Before, an install that kept them had a public owner token
-- A self-contained install bundle on the `install` branch, built on every merge, for "Deploy to Cloudflare"
+- One-click install: "Deploy to Cloudflare" works, from a self-contained bundle on the `install` branch that is rebuilt on every merge
 - `virga dev` serves a built site locally with the production router, so redirects, rewrites and headers behave as they will once deployed
 - `virga link` and `virga pull`, as in the Vercel CLI
 - Preview retention: `virga retention 30` removes a project's preview deployments once they are older than that

@@ -55,7 +55,9 @@ cd apps/web && node ../../packages/cli/dist/virga.js deploy --prod
 
 It is now live at `http://virga-site.localhost:8787`.
 
-To run Virga for real, follow the [self-hosting guide](apps/web/src/pages/docs/self-hosting.md).
+To run Virga for real, install it into your Cloudflare account with one click, then follow the [self-hosting guide](apps/web/src/pages/docs/self-hosting.md) to connect your domain:
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/VirgaRun/virga/tree/install)
 
 ## How it works
 
