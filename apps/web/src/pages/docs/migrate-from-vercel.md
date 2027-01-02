@@ -27,25 +27,26 @@ Redirects, rewrites, headers, `cleanUrls` and `trailingSlash` from your `vercel.
 
 ## Commands
 
-| Vercel                             | Virga                           | Status                                                                                   |
-| ---------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `vercel`                           | `virga`                         | Works                                                                                    |
-| `vercel --prod`                    | `virga --prod`                  | Works                                                                                    |
-| `vercel deploy [dir]`              | `virga deploy [dir]`            | Works                                                                                    |
-| `vercel ls`                        | `virga ls`                      | Works                                                                                    |
-| `vercel promote <url>`             | `virga promote <url>`           | Works                                                                                    |
-| `vercel rollback [url]`            | `virga rollback [url]`          | Works                                                                                    |
-| `vercel project ls`                | `virga project ls`              | Works                                                                                    |
-| `vercel whoami`, `login`, `logout` | the same                        | Works; login uses a token                                                                |
-| `--token`, `-t`, `--yes`, `-y`     | the same                        | Works                                                                                    |
-| `vercel deploy --prebuilt`         | `virga`                         | Static files only                                                                        |
-| `vercel build`                     |                                 | Planned, with builds                                                                     |
-| `vercel dev`                       |                                 | Planned                                                                                  |
-| `vercel env`, `vercel pull`        |                                 | Planned, with environment variables                                                      |
-| `vercel domains add`, `ls`, `rm`   | `virga domains add`, `ls`, `rm` | Works; on your own install you also route the domain to the Worker                       |
-| `vercel alias`, `certs`            |                                 | Not needed: certificates come from Cloudflare                                            |
-| `vercel logs`, `inspect`           |                                 | Planned                                                                                  |
-| `vercel link`                      |                                 | Not needed: the project name comes from `--project`, `virga.json`, or the directory name |
+| Vercel                             | Virga                            | Status                                                                                   |
+| ---------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `vercel`                           | `virga`                          | Works                                                                                    |
+| `vercel --prod`                    | `virga --prod`                   | Works                                                                                    |
+| `vercel deploy [dir]`              | `virga deploy [dir]`             | Works                                                                                    |
+| `vercel ls`                        | `virga ls`                       | Works                                                                                    |
+| `vercel promote <url>`             | `virga promote <url>`            | Works                                                                                    |
+| `vercel rollback [url]`            | `virga rollback [url]`           | Works                                                                                    |
+| `vercel project ls`, `project rm`  | `virga project ls`, `project rm` | Works                                                                                    |
+| `vercel remove <deployment>`       | `virga rm <deployment>`          | Works                                                                                    |
+| `vercel whoami`, `login`, `logout` | the same                         | Works; login uses a token                                                                |
+| `--token`, `-t`, `--yes`, `-y`     | the same                         | Works                                                                                    |
+| `vercel deploy --prebuilt`         | `virga`                          | Static files only                                                                        |
+| `vercel build`                     |                                  | Planned, with builds                                                                     |
+| `vercel dev`                       |                                  | Planned                                                                                  |
+| `vercel env`, `vercel pull`        |                                  | Planned, with environment variables                                                      |
+| `vercel domains add`, `ls`, `rm`   | `virga domains add`, `ls`, `rm`  | Works; on your own install you also route the domain to the Worker                       |
+| `vercel alias`, `certs`            |                                  | Not needed: certificates come from Cloudflare                                            |
+| `vercel logs`, `inspect`           |                                  | Planned                                                                                  |
+| `vercel link`                      |                                  | Not needed: the project name comes from `--project`, `virga.json`, or the directory name |
 
 ## `vercel.json`
 

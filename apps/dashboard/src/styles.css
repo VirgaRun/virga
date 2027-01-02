@@ -663,3 +663,9 @@ form.inline {
     justify-content: flex-start;
   }
 }
+
+/* Lists and lone buttons inside a settings card need room above them. */
+.settings > .rows,
+.settings > .button {
+  margin-top: 16px;
+}
