@@ -103,6 +103,27 @@ export const openapi = {
         },
       },
     },
+    "/v1/mcp": {
+      post: {
+        tags: ["Agents"],
+        summary: "Model Context Protocol endpoint for AI agents",
+        description:
+          "Takes one JSON-RPC 2.0 message per request (streamable HTTP transport, without sessions or a server stream) and answers with JSON. Each tool is carried out through this API with the caller's token, so it can do what that token may do and nothing more. Connect an MCP client to this address with an Authorization header.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": { schema: { type: "object", description: "A JSON-RPC 2.0 request or notification." } },
+          },
+        },
+        responses: {
+          "200": json({ type: "object", description: "A JSON-RPC 2.0 response." }),
+          "202": { description: "A notification was accepted; there is no body." },
+          "400": error("Not a JSON-RPC 2.0 message."),
+          "401": error("No access token, or one that is not valid."),
+          "403": error("A cross-origin request."),
+        },
+      },
+    },
     "/v1/auth/github-actions": {
       post: {
         tags: ["Sign-in"],

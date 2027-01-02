@@ -12,6 +12,7 @@ export const DOCS_NAV = [
   { href: "/docs/", label: "Introduction" },
   { href: "/docs/self-hosting/", label: "Self-hosting" },
   { href: "/docs/agent-setup/", label: "Set up with an AI agent" },
+  { href: "/docs/mcp/", label: "Use from an AI agent (MCP)" },
   { href: "/docs/cli/", label: "CLI" },
   { href: "/docs/frameworks/", label: "Frameworks" },
   { href: "/docs/deploy-from-github/", label: "Deploy from GitHub" },

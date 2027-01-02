@@ -21,3 +21,4 @@ Each file records one decision: what was decided, why, and what follows from it.
 | 0011 | [Count the deployments that use a file; collect files nothing uses](0011-stored-file-clean-up.md)          | Accepted |
 | 0012 | [Environment variables are encrypted with a key the database does not hold](0012-environment-variables.md) | Accepted |
 | 0013 | [A rewrite to another site is proxied by the router](0013-rewrites-to-another-site.md)                     | Accepted |
+| 0014 | [The MCP server is a thin layer over the HTTP API](0014-mcp-server.md)                                     | Accepted |

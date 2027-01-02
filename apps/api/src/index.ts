@@ -6,6 +6,7 @@ import { blobRoutes, deploymentRoutes, projectRoutes } from "./deployments";
 import type { AppEnv } from "./env";
 import { encryptionConfigured } from "./envvars";
 import { githubRoutes } from "./github";
+import { addMcpRoute } from "./mcp";
 import { actionsAuthRoutes } from "./oidc";
 import { openapi } from "./openapi";
 import { HttpError } from "./util";
@@ -61,6 +62,10 @@ export function createApi() {
       user: user ? { id: user.id, login: user.login, name: user.name, avatarUrl: user.avatarUrl } : null,
     });
   });
+
+  // For AI agents: the same API as tools, over the Model Context Protocol.
+  // It authenticates each tool call through the routes below.
+  addMcpRoute(app);
 
   for (const path of ["/tokens", "/projects", "/deployments", "/blobs"]) {
     app.use(path, requireAuth);

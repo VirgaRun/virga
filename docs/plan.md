@@ -62,7 +62,7 @@ Sign-in and access
 
 AI agents
 
-- MCP server on the control host: list projects, deploy, promote, read logs (phase 3).
+- MCP server on the control host (done, decision record 0014): list projects, deploy a small site, promote, domains, environment variables, repositories. Reading logs follows when there are logs to read (phase 3).
 - Agent plugin and skills in the repository: `virga-deploy`, `virga-self-host`, `virga-api` (phase 3).
 - "Set up with an AI agent" guide: a page an agent can follow to install Virga end to end (done).
 - Webhooks and scoped API keys for deployment events (phase 4).
