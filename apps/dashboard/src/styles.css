@@ -131,6 +131,7 @@ section {
 a:focus-visible,
 button:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
@@ -337,8 +338,29 @@ input {
   border-radius: 6px;
 }
 
-input:hover {
+input:hover,
+textarea:hover {
   border-color: var(--line-strong);
+}
+
+input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  padding: 0;
+  accent-color: var(--text);
+}
+
+textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 12px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.85rem;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  resize: vertical;
 }
 
 /* Cards, grids, rows */
@@ -582,6 +604,31 @@ form.inline {
   gap: 12px;
   margin-top: 16px;
   max-width: 560px;
+}
+
+form.stack {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  max-width: 560px;
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.checks .button {
+  margin-left: auto;
 }
 
 .created {

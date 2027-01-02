@@ -5,3 +5,5 @@ VIRGA_BOOTSTRAP_TOKEN=change-me-to-a-long-random-string
 # Optional: GitHub sign-in for the dashboard.
 # GITHUB_CLIENT_ID=
 # GITHUB_CLIENT_SECRET=
+# Encrypts projects' environment variables. At least 32 characters.
+VIRGA_ENV_KEY=dev-only-env-key-change-me-0123456789abcdef

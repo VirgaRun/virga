@@ -21,6 +21,8 @@ export interface ApiEnv {
   GITHUB_APP_PRIVATE_KEY?: string;
   /** Secret. Verifies that webhook deliveries come from GitHub. */
   GITHUB_WEBHOOK_SECRET?: string;
+  /** Secret, at least 32 characters. Encrypts projects' environment variables. Changing it makes stored values unreadable. */
+  VIRGA_ENV_KEY?: string;
   /** "true" lets any GitHub user sign up and get a team of their own. */
   ALLOW_SIGNUPS?: string;
 }

@@ -215,6 +215,7 @@ export function parseGitMeta(input: unknown): { git: GitMeta | null } | { error:
   return { git: { repo, sha, ref } };
 }
 
+export * from "./env";
 export * from "./routing";
 
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

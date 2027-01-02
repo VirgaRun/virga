@@ -76,6 +76,7 @@ Set each value with `pnpm exec wrangler secret put <NAME>`:
 - `DEPLOY_DOMAIN`: the deploy domain, for example `example.com`
 - `CONTROL_HOST`: the dashboard hostname, for example `virga.example.com`
 - `VIRGA_BOOTSTRAP_TOKEN`: 32 or more random characters, for example from `openssl rand -hex 32`
+- `VIRGA_ENV_KEY`: a different value of 32 or more random characters, for example from `openssl rand -base64 48`. It encrypts projects' environment variables. Tell the person to keep a copy; if it changes, stored values cannot be read
 
 Check: `/v1/meta` now reports the deploy domain.
 

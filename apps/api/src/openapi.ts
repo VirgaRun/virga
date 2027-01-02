@@ -183,6 +183,89 @@ export const openapi = {
         },
       },
     },
+    "/v1/projects/{name}/env": {
+      get: {
+        tags: ["Projects"],
+        summary: "List the project's environment variables",
+        description:
+          "Values are included only with values=true. A token limited to previews is not given production's variables.",
+        parameters: [
+          { name: "name", in: "path", required: true, schema: { type: "string" } },
+          { name: "target", in: "query", schema: { type: "string", enum: ["production", "preview", "development"] } },
+          { name: "values", in: "query", schema: { type: "string", enum: ["true"] } },
+        ],
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["env"],
+            properties: { env: { type: "array", items: ref("EnvVar") } },
+          }),
+          "400": error("The target is not valid."),
+          ...unauthorized,
+          "403": error("This token may not read production's variables."),
+          "404": error("No such project in this team."),
+          "501": error("The server has no VIRGA_ENV_KEY secret."),
+        },
+      },
+      put: {
+        tags: ["Projects"],
+        summary: "Set a variable for one or more targets",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["key", "value"],
+                properties: {
+                  key: { type: "string" },
+                  value: { type: "string" },
+                  targets: {
+                    type: "array",
+                    items: { type: "string", enum: ["production", "preview", "development"] },
+                    description: "Defaults to all three.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["ok", "key", "targets", "created"],
+            properties: {
+              ok: { type: "boolean" },
+              key: { type: "string" },
+              targets: { type: "array", items: { type: "string" } },
+              created: { type: "boolean" },
+            },
+          }),
+          "400": error("The name, value or targets are not valid."),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+          "501": error("The server has no VIRGA_ENV_KEY secret."),
+        },
+      },
+    },
+    "/v1/projects/{name}/env/{key}": {
+      delete: {
+        tags: ["Projects"],
+        summary: "Remove a variable, from one target or from all",
+        parameters: [
+          { name: "name", in: "path", required: true, schema: { type: "string" } },
+          { name: "key", in: "path", required: true, schema: { type: "string" } },
+          { name: "target", in: "query", schema: { type: "string", enum: ["production", "preview", "development"] } },
+        ],
+        responses: {
+          "200": json(ref("Ok")),
+          "400": error("The target is not valid."),
+          ...unauthorized,
+          "404": error("No such project or variable."),
+        },
+      },
+    },
     "/v1/projects/{name}/repositories": {
       post: {
         tags: ["Projects"],
@@ -545,6 +628,16 @@ export const openapi = {
               avatarUrl: { type: ["string", "null"] },
             },
           },
+        },
+      },
+      EnvVar: {
+        type: "object",
+        required: ["key", "target", "updatedAt"],
+        properties: {
+          key: { type: "string" },
+          target: { type: "string", enum: ["production", "preview", "development"] },
+          updatedAt: { type: "integer" },
+          value: { type: "string", description: "Only with values=true." },
         },
       },
       Project: {

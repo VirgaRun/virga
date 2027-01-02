@@ -55,6 +55,28 @@ jobs:
 
 There is no secret to store. On each run GitHub signs a statement of which repository the workflow belongs to; Virga checks it and hands back access that lasts fifteen minutes and covers this one project.
 
+### Environment variables in the build
+
+Keep your build's settings in the project (`virga env add`, or the dashboard) and fetch them before building. Use the action a second time with `command: env-pull`:
+
+```yaml
+- uses: VirgaRun/virga/action@main
+  with:
+    api-url: ${{ vars.VIRGA_API_URL }}
+    project: my-site
+    command: env-pull # writes .env.local
+- run: npm ci && npm run build
+- uses: VirgaRun/virga/action@main
+  with:
+    api-url: ${{ vars.VIRGA_API_URL }}
+    project: my-site
+    directory: dist
+```
+
+It fetches the `production` values where the deploy will be a production deploy and the `preview` values otherwise; set `environment` to choose. Values of eight characters or more are masked in the workflow log.
+
+If the repository is connected with a production branch, workflows on other branches and on pull requests cannot read the production values.
+
 ### What Virga checks
 
 - The statement is signed by GitHub, is meant for your Virga server and no other, and has not expired.
@@ -76,16 +98,19 @@ Leave out the build line for a site that needs no build, and `directory` if your
 
 ## Inputs
 
-| Input               | Meaning                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------- |
-| `api-url`           | Address of your Virga server. Required                                                |
-| `token`             | A Virga access token. Not needed when the repository is connected                     |
-| `project`           | Project name. Defaults to `name` in `virga.json`, then the directory name             |
-| `directory`         | Directory to deploy. Defaults to what `virga.json` or `vercel.json` say               |
-| `working-directory` | Where the project lives in the repository, for monorepos                              |
-| `production`        | `true`, `false`, or `auto` (the default: production for pushes to the default branch) |
-| `comment`           | `false` turns off the pull request comment                                            |
-| `github-deployment` | `false` stops recording a GitHub deployment                                           |
+| Input               | Meaning                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `api-url`           | Address of your Virga server. Required                                                                 |
+| `token`             | A Virga access token. Not needed when the repository is connected                                      |
+| `project`           | Project name. Defaults to `name` in `virga.json`, then the directory name                              |
+| `directory`         | Directory to deploy. Defaults to what `virga.json` or `vercel.json` say                                |
+| `working-directory` | Where the project lives in the repository, for monorepos                                               |
+| `production`        | `true`, `false`, or `auto` (the default: production for pushes to the default branch)                  |
+| `command`           | `deploy` (default) or `env-pull`, which writes the project's environment variables to a file and stops |
+| `env-file`          | With `env-pull`, the file to write. Default `.env.local`                                               |
+| `environment`       | With `env-pull`: `production`, `preview`, `development` or `auto` (default)                            |
+| `comment`           | `false` turns off the pull request comment                                                             |
+| `github-deployment` | `false` stops recording a GitHub deployment                                                            |
 
 Outputs: `url`, and `production` (`true` or `false`).
 

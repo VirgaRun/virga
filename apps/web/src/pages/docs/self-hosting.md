@@ -41,12 +41,13 @@ This builds the dashboard, deploys a Worker named `virga`, creates its D1 databa
 
 Each of these is stored with `pnpm exec wrangler secret put <NAME>`:
 
-| Name                    | Value                                                                                                                        |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `DEPLOY_DOMAIN`         | The domain your sites live under, for example `example.com`                                                                  |
-| `CONTROL_HOST`          | The hostname of the dashboard, for example `virga.example.com`                                                               |
-| `VIRGA_BOOTSTRAP_TOKEN` | A long random string. It is an owner-level access token, so treat it like a password                                         |
-| `ALLOW_SIGNUPS`         | Optional. `true` lets any GitHub user sign up and get their own team. Otherwise only the first person to sign in gets access |
+| Name                    | Value                                                                                                                                                                                                                                                |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEPLOY_DOMAIN`         | The domain your sites live under, for example `example.com`                                                                                                                                                                                          |
+| `CONTROL_HOST`          | The hostname of the dashboard, for example `virga.example.com`                                                                                                                                                                                       |
+| `VIRGA_BOOTSTRAP_TOKEN` | A long random string. It is an owner-level access token, so treat it like a password                                                                                                                                                                 |
+| `VIRGA_ENV_KEY`         | A different long random string, at least 32 characters (for example from `openssl rand -base64 48`). It encrypts your projects' environment variables. Keep a copy: if it is lost or changed, the stored values cannot be read and must be set again |
+| `ALLOW_SIGNUPS`         | Optional. `true` lets any GitHub user sign up and get their own team. Otherwise only the first person to sign in gets access                                                                                                                         |
 
 ### 3. Give it hostnames
 

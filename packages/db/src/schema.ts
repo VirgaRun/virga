@@ -87,6 +87,27 @@ export const projects = sqliteTable(
   (t) => [index("projects_team_idx").on(t.teamId)],
 );
 
+/** A project's environment variables, one row per name and target. */
+export const envVars = sqliteTable(
+  "env_vars",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    target: text("target", { enum: ["production", "preview", "development"] }).notNull(),
+    /** Encrypted with the server's VIRGA_ENV_KEY; never the plain value. */
+    value: text("value").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("env_vars_slot_idx").on(t.projectId, t.key, t.target)],
+);
+
 /** GitHub repositories whose workflows may deploy to a project without a stored token. */
 export const projectRepositories = sqliteTable(
   "project_repositories",

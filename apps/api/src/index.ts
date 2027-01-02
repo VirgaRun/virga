@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { authRoutes, requireAuth, tokenRoutes } from "./auth";
 import { blobRoutes, deploymentRoutes, projectRoutes } from "./deployments";
 import type { AppEnv } from "./env";
+import { encryptionConfigured } from "./envvars";
 import { githubRoutes } from "./github";
 import { actionsAuthRoutes } from "./oidc";
 import { openapi } from "./openapi";
@@ -40,6 +41,7 @@ export function createApi() {
       deployDomain: c.env.DEPLOY_DOMAIN?.trim().toLowerCase() || null,
       githubLogin: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
       githubApp: c.env.GITHUB_APP_SLUG ? { slug: c.env.GITHUB_APP_SLUG } : null,
+      envVars: encryptionConfigured(c.env),
     }),
   );
 

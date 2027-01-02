@@ -93,6 +93,8 @@ const SCOPED_ALLOWED: [method: string, path: RegExp][] = [
   ["GET", /^\/v1\/deployments\/[^/]+$/],
   ["PUT", /^\/v1\/blobs\/[^/]+$/],
   ["GET", /^\/v1\/projects\/[^/]+$/],
+  // A build needs its variables. A preview-only token is not given production's.
+  ["GET", /^\/v1\/projects\/[^/]+\/env$/],
   ["GET", /^\/v1\/me$/],
 ];
 
