@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseManifest, parseProjectConfig, slugifyProjectName, validateProjectName } from "./index";
+import { parseGitMeta, parseManifest, parseProjectConfig, slugifyProjectName, validateProjectName } from "./index";
 
 const sha = "a".repeat(64);
 
@@ -52,5 +52,30 @@ describe("parseProjectConfig", () => {
   it("reports invalid JSON and invalid names", () => {
     expect(parseProjectConfig("{")).toHaveProperty("error");
     expect(parseProjectConfig('{"name":"Bad Name"}')).toHaveProperty("error");
+  });
+});
+
+describe("parseGitMeta", () => {
+  const sha = "a".repeat(40);
+  it("accepts nothing, and a well-formed value", () => {
+    expect(parseGitMeta(undefined)).toEqual({ git: null });
+    expect(parseGitMeta({ repo: "acme/site", sha, ref: "feat/new-page", extra: 1 })).toEqual({
+      git: { repo: "acme/site", sha, ref: "feat/new-page" },
+    });
+  });
+
+  it("rejects values that could break a link or a page", () => {
+    for (const bad of [
+      { repo: "acme", sha, ref: "main" },
+      { repo: "acme/site/../../x", sha, ref: "main" },
+      { repo: 'acme/si"te', sha, ref: "main" },
+      { repo: "acme/site", sha: "abc123", ref: "main" },
+      { repo: "acme/site", sha: "A".repeat(40), ref: "main" },
+      { repo: "acme/site", sha, ref: "has space" },
+      { repo: "acme/site", sha, ref: "" },
+      "acme/site",
+    ]) {
+      expect(parseGitMeta(bad)).toHaveProperty("error");
+    }
   });
 });

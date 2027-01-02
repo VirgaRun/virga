@@ -473,6 +473,14 @@ function DeploymentList({
             </span>
           </div>
           <div className="row-meta muted small">
+            {d.git && (
+              <>
+                <a href={`https://github.com/${d.git.repo}/commit/${d.git.sha}`} target="_blank" rel="noreferrer">
+                  <span className="mono">{d.git.ref}</span> · <span className="mono">{d.git.sha.slice(0, 7)}</span>
+                </a>
+                {" · "}
+              </>
+            )}
             {d.fileCount} files · {bytes(d.totalSize)}
           </div>
           <div className="row-actions">

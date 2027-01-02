@@ -16,6 +16,7 @@ Current state: phase 1 of the plan. Static sites deploy end to end from the CLI.
 - `apps/dashboard` — React + Vite single-page app, served by the platform Worker.
 - `apps/web` — the public website and docs (Astro, static). It is deployed with `virga deploy`.
 - `packages/cli` — the `virga` command line (Node, bundled with esbuild).
+- `action` — the "Deploy to Virga" GitHub Action: a shell script around a committed copy of the CLI bundle (`action/dist`). After changing `packages/cli` or `packages/config`, run `pnpm action:build` and commit the result; CI checks it.
 - `packages/config` — validation rules shared by the CLI and the API (project names, manifests, `virga.json`).
 - `packages/db` — Drizzle schema for D1, generated SQL migrations, and the KV/R2 key helpers.
 

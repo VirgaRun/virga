@@ -107,6 +107,7 @@ Website and cloud
 - Static deployments are served from R2 through the router rather than as one Worker per deployment. Per-deployment Workers arrive with builds and server code in phases 2 and 3.
 - Not created yet: `apps/builder`, `packages/adapters` (phases 2 and 3).
 - A first install on a live Cloudflare account works: Worker, storage, migrations, secrets and a dashboard hostname. Not yet exercised: the wildcard route for deployment hostnames, and the "Deploy to Cloudflare" button.
+- Deploy from GitHub: an Action in `action/` deploys on push and comments the preview address on pull requests; deployments record repository, branch and commit. Builds run in the user's GitHub Actions. Still to do: connecting a repository from the dashboard, commit statuses, builds on Cloudflare.
 - GitHub App: a setup command creates it from a manifest; the webhook endpoint verifies signatures. Acting on push and pull request events is the next piece of phase 2.
 - Done early from phase 2: promote and rollback.
 - Domain: the website is `virga.run`. For Virga Cloud, customer deployments should live on a separate registrable domain from the dashboard (and that domain should be submitted to the Public Suffix List), so that customer sites cannot set or read cookies for the dashboard or for each other.

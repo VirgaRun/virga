@@ -353,6 +353,7 @@ export const openapi = {
           name: { type: "string" },
           createdAt: { type: "integer", description: "Unix milliseconds." },
           productionUrl: { type: ["string", "null"] },
+          git: { oneOf: [ref("GitMeta"), { type: "null" }] },
           productionDeploymentId: { type: ["string", "null"] },
         },
       },
@@ -372,6 +373,17 @@ export const openapi = {
           project: { type: "string", description: "Lowercase letters, digits and single hyphens; at most 40." },
           target: { enum: ["preview", "production"], default: "preview" },
           files: { type: "array", minItems: 1, maxItems: 20000, items: ref("ManifestFile") },
+          git: ref("GitMeta"),
+        },
+      },
+      GitMeta: {
+        type: "object",
+        description: "Where the files came from. Reported by the client and not verified.",
+        required: ["repo", "sha", "ref"],
+        properties: {
+          repo: { type: "string", description: "owner/name on GitHub." },
+          sha: { type: "string", description: "Full lowercase commit hash." },
+          ref: { type: "string", description: "Branch or tag name." },
         },
       },
       Deployment: {
@@ -388,6 +400,7 @@ export const openapi = {
           "totalSize",
           "createdAt",
           "readyAt",
+          "git",
         ],
         properties: {
           id: { type: "string" },

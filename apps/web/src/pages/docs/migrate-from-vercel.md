@@ -58,22 +58,22 @@ If your `vercel.json` has settings Virga does not apply yet, the CLI names them 
 
 ## The platform
 
-| On Vercel                                                 | On Virga                                        | Status                 |
-| --------------------------------------------------------- | ----------------------------------------------- | ---------------------- |
-| Preview and production deployments                        | The same                                        | Works                  |
-| Instant rollback                                          | `virga rollback`                                | Works                  |
-| Immutable URL per deployment                              | The same                                        | Works                  |
-| Deploy on `git push`, previews on pull requests           | GitHub App                                      | In progress            |
-| Environment variables per environment                     |                                                 | Planned                |
-| Custom domains and certificates                           |                                                 | Planned                |
-| Framework builds: Next.js, Astro, SvelteKit and others    |                                                 | Planned, Next.js first |
-| Serverless and Edge Functions, Middleware                 | Workers                                         | Planned                |
-| Cron Jobs                                                 |                                                 | Planned                |
-| Blob, KV, Postgres, Edge Config                           | R2, KV, D1                                      | Planned                |
-| Image Optimization                                        |                                                 | Planned                |
-| Logs, analytics, speed insights                           |                                                 | Planned                |
-| `VERCEL_URL`, `VERCEL_ENV` and the other system variables | Set under the same names, next to `VIRGA_` ones | Planned, with builds   |
-| Build Output API (`.vercel/output`)                       | Static part read today                          | Functions planned      |
+| On Vercel                                                 | On Virga                                               | Status                                                                                  |
+| --------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Preview and production deployments                        | The same                                               | Works                                                                                   |
+| Instant rollback                                          | `virga rollback`                                       | Works                                                                                   |
+| Immutable URL per deployment                              | The same                                               | Works                                                                                   |
+| Deploy on `git push`, previews on pull requests           | A [GitHub Actions workflow](/docs/deploy-from-github/) | Works; you add the workflow file. Connecting a repository from the dashboard is planned |
+| Environment variables per environment                     |                                                        | Planned                                                                                 |
+| Custom domains and certificates                           |                                                        | Planned                                                                                 |
+| Framework builds: Next.js, Astro, SvelteKit and others    |                                                        | Planned, Next.js first                                                                  |
+| Serverless and Edge Functions, Middleware                 | Workers                                                | Planned                                                                                 |
+| Cron Jobs                                                 |                                                        | Planned                                                                                 |
+| Blob, KV, Postgres, Edge Config                           | R2, KV, D1                                             | Planned                                                                                 |
+| Image Optimization                                        |                                                        | Planned                                                                                 |
+| Logs, analytics, speed insights                           |                                                        | Planned                                                                                 |
+| `VERCEL_URL`, `VERCEL_ENV` and the other system variables | Set under the same names, next to `VIRGA_` ones        | Planned, with builds                                                                    |
+| Build Output API (`.vercel/output`)                       | Static part read today                                 | Functions planned                                                                       |
 
 ## What will differ
 

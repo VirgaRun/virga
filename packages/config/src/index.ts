@@ -177,3 +177,39 @@ export function parseVercelConfig(text: string): { config: VercelConfig } | { er
   }
   return { config };
 }
+
+/** Where a deployment's files came from, when the deploy ran from a Git checkout. */
+export interface GitMeta {
+  /** `owner/name` on GitHub. */
+  repo: string;
+  /** Full commit hash. */
+  sha: string;
+  /** Branch or tag name. */
+  ref: string;
+}
+
+const GIT_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+const GIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+/** A branch or tag name: printable, with none of the characters Git forbids in a ref. */
+function isGitRef(ref: string): boolean {
+  if (ref.length === 0 || ref.length > 255) return false;
+  for (const ch of ref) {
+    const code = ch.charCodeAt(0);
+    if (code <= 0x20 || code === 0x7f || "~^:?*[\\".includes(ch)) return false;
+  }
+  return true;
+}
+
+/**
+ * Validate untrusted Git metadata. It is shown in the dashboard and used to
+ * build links, so each field is matched against a strict pattern.
+ */
+export function parseGitMeta(input: unknown): { git: GitMeta | null } | { error: string } {
+  if (input === undefined || input === null) return { git: null };
+  if (typeof input !== "object" || Array.isArray(input)) return { error: "git must be an object." };
+  const { repo, sha, ref } = input as Record<string, unknown>;
+  if (typeof repo !== "string" || !GIT_REPO.test(repo)) return { error: 'git.repo must look like "owner/name".' };
+  if (typeof sha !== "string" || !GIT_SHA.test(sha)) return { error: "git.sha must be a full lowercase commit hash." };
+  if (typeof ref !== "string" || !isGitRef(ref)) return { error: "git.ref must be a branch or tag name." };
+  return { git: { repo, sha, ref } };
+}

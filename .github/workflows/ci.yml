@@ -56,3 +56,11 @@ jobs:
             git status --porcelain -- packages/db/migrations
             exit 1
           fi
+
+      - name: The action's bundled CLI is up to date
+        run: |
+          pnpm action:build
+          if [ -n "$(git status --porcelain -- action/dist)" ]; then
+            echo "::error::packages/cli changed without rebuilding the action. Run pnpm action:build and commit the result."
+            exit 1
+          fi

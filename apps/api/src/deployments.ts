@@ -1,4 +1,11 @@
-import { isSha256, MAX_FILE_SIZE_BYTES, type ManifestFile, parseManifest, validateProjectName } from "@virga/config";
+import {
+  isSha256,
+  MAX_FILE_SIZE_BYTES,
+  type ManifestFile,
+  parseGitMeta,
+  parseManifest,
+  validateProjectName,
+} from "@virga/config";
 import {
   blobKey,
   blobs,
@@ -52,6 +59,8 @@ function present(c: Context<AppEnv>, d: Deployment, project: ProjectRef) {
     totalSize: d.totalSize,
     createdAt: d.createdAt,
     readyAt: d.readyAt,
+    /** Where the files came from, as reported by whoever deployed. Not verified. */
+    git: d.gitRepo && d.gitSha && d.gitRef ? { repo: d.gitRepo, sha: d.gitSha, ref: d.gitRef } : null,
   };
 }
 
@@ -138,6 +147,9 @@ deploymentRoutes.post("/", async (c) => {
   const parsed = parseManifest(body.files);
   if ("error" in parsed) throw new HttpError(400, parsed.error);
   const files: ManifestFile[] = parsed.files;
+  const parsedGit = parseGitMeta(body.git);
+  if ("error" in parsedGit) throw new HttpError(400, parsedGit.error);
+  const git = parsedGit.git;
 
   await db.insert(projects).values({ id: randomId(), teamId, name, createdAt: Date.now() }).onConflictDoNothing();
   const project = await db.query.projects.findFirst({ where: eq(projects.name, name) });
@@ -167,6 +179,9 @@ deploymentRoutes.post("/", async (c) => {
     totalSize,
     createdAt: Date.now(),
     readyAt: null,
+    gitRepo: git?.repo ?? null,
+    gitSha: git?.sha ?? null,
+    gitRef: git?.ref ?? null,
   };
   await db.insert(deployments).values(row);
 

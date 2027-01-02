@@ -23,4 +23,6 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - CLI commands that match Vercel's: `virga` (deploy), `virga ls`, `virga rollback`, `virga project ls`, `--token`, `--yes`
 - The CLI reads `vercel.json` (`outputDirectory`) and the output of `vercel build`, and names the settings it does not apply yet
 - A "Migrate from Vercel" guide with the state of compatibility
+- A GitHub Action (`VirgaRun/virga/action`) that deploys on push and comments the preview address on pull requests
+- Deployments record the repository, branch and commit they came from; the dashboard links to the commit
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

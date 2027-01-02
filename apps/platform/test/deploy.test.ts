@@ -119,6 +119,28 @@ describe("auth", () => {
   });
 });
 
+describe("Git metadata on a deployment", () => {
+  const git = { repo: "acme/site", sha: "c".repeat(40), ref: "feat/page" };
+  const create = (extra: object) =>
+    api("/v1/deployments", json({ project: "git-meta", target: "preview", files: manifest(SITE), ...extra }));
+
+  it("is stored and returned, and is null when absent", async () => {
+    const withGit = (await (await create({ git })).json()) as { deployment: { id: string; git: unknown } };
+    expect(withGit.deployment.git).toEqual(git);
+    const read = (await (await api(`/v1/deployments/${withGit.deployment.id}`)).json()) as {
+      deployment: { git: unknown };
+    };
+    expect(read.deployment.git).toEqual(git);
+    const without = (await (await create({})).json()) as { deployment: { git: unknown } };
+    expect(without.deployment.git).toBeNull();
+  });
+
+  it("is rejected when malformed", async () => {
+    expect((await create({ git: { ...git, repo: "acme/site/../x" } })).status).toBe(400);
+    expect((await create({ git: { ...git, sha: "short" } })).status).toBe(400);
+  });
+});
+
 describe("GitHub webhook", () => {
   const secret = "test-webhook-secret";
   const sign = (body: string, key = secret) => `sha256=${createHmac("sha256", key).update(body).digest("hex")}`;

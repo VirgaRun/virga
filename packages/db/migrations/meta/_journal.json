@@ -8,6 +8,13 @@
       "when": 1798840949049,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798848411158,
+      "tag": "0001_deployment_git",
+      "breakpoints": true
     }
   ]
 }

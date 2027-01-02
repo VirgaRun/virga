@@ -97,6 +97,10 @@ export const deployments = sqliteTable(
     totalSize: integer("total_size").notNull(),
     createdAt: integer("created_at").notNull(),
     readyAt: integer("ready_at"),
+    /** Set when the deploy ran from a Git checkout, e.g. in GitHub Actions. */
+    gitRepo: text("git_repo"),
+    gitSha: text("git_sha"),
+    gitRef: text("git_ref"),
   },
   (t) => [
     index("deployments_project_idx").on(t.projectId, t.createdAt),
