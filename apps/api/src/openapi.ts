@@ -186,12 +186,24 @@ export const openapi = {
         responses: {
           "200": json({
             type: "object",
-            required: ["project", "deployments"],
+            required: ["project", "deployments", "domains"],
             properties: {
               project: ref("Project"),
               deployments: { type: "array", items: ref("Deployment") },
+              domains: { type: "array", items: ref("Domain") },
             },
           }),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+        },
+      },
+      delete: {
+        tags: ["Projects"],
+        summary: "Remove a project, its deployments and its domains",
+        description: "Every address of the project stops working and its name becomes free.",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": json(ref("Ok")),
           ...unauthorized,
           "404": error("No such project in this team."),
         },
@@ -291,6 +303,18 @@ export const openapi = {
           "200": json(ref("DeploymentResult")),
           ...unauthorized,
           "404": error("No such deployment in this team."),
+        },
+      },
+      delete: {
+        tags: ["Deployments"],
+        summary: "Remove a deployment",
+        description: "Its address stops working. The deployment production serves cannot be removed.",
+        parameters: [idParam],
+        responses: {
+          "200": json(ref("Ok")),
+          ...unauthorized,
+          "404": error("No such deployment in this team."),
+          "409": error("It is the production deployment."),
         },
       },
     },

@@ -99,6 +99,30 @@ async function findProject(c: Context<AppEnv>) {
 
 export const projectRoutes = new Hono<AppEnv>();
 
+// Remove a project with everything that serves it. Stop serving first, then
+// delete the rows; the project's name becomes free again.
+projectRoutes.delete("/:name", async (c) => {
+  const project = await findProject(c);
+  const db = c.get("db");
+  const [deploymentRows, domainRows] = await Promise.all([
+    db.query.deployments.findMany({ where: eq(deployments.projectId, project.id) }),
+    db.query.domains.findMany({ where: eq(domains.projectId, project.id) }),
+  ]);
+  const deploy = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  const keys = [
+    ...(deploy ? [hostKey(`${project.name}.${deploy}`)] : []),
+    ...domainRows.map((row) => hostKey(row.hostname)),
+    ...deploymentRows.map((row) => hostKey(row.hostname)),
+    // Hostnames before manifests, so nothing points at a missing manifest.
+    ...deploymentRows.map((row) => manifestKey(row.id)),
+  ];
+  for (const group of chunk(keys, 25)) await Promise.all(group.map((key) => c.env.ROUTES.delete(key)));
+  await Promise.all(deploymentRows.map((row) => c.env.BUCKET.delete(pendingManifestKey(row.id))));
+  // Deployments and domains go with the project (ON DELETE CASCADE).
+  await db.delete(projects).where(eq(projects.id, project.id));
+  return c.json({ ok: true });
+});
+
 projectRoutes.get("/:name/domains", async (c) => {
   const project = await findProject(c);
   const rows = await c.get("db").query.domains.findMany({
@@ -194,6 +218,9 @@ projectRoutes.get("/:name", async (c) => {
       productionUrl: project.productionDeploymentId && domain ? urlFor(c, `${project.name}.${domain}`) : null,
     },
     deployments: rows.map((d) => present(c, d, project)),
+    domains: (
+      await db.query.domains.findMany({ where: eq(domains.projectId, project.id), orderBy: domains.hostname })
+    ).map((row) => ({ hostname: row.hostname, createdAt: row.createdAt })),
   });
 });
 
@@ -331,6 +358,26 @@ deploymentRoutes.get("/:id", async (c) => {
 // Point the project's production hostname at an existing deployment. This is
 // both "promote a preview" and "roll back to an earlier deployment": no files
 // move, only the hostname record changes.
+// Remove one deployment. The one production serves cannot be removed:
+// promote another first, so a site never goes dark by accident.
+deploymentRoutes.delete("/:id", async (c) => {
+  const db = c.get("db");
+  const { teamId } = c.get("principal");
+  const deployment = await db.query.deployments.findFirst({
+    where: and(eq(deployments.id, c.req.param("id")), eq(deployments.teamId, teamId)),
+  });
+  if (!deployment) throw new HttpError(404, "Deployment not found.");
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, deployment.projectId) });
+  if (project?.productionDeploymentId === deployment.id) {
+    throw new HttpError(409, "This is the production deployment. Promote another deployment first.");
+  }
+  await c.env.ROUTES.delete(hostKey(deployment.hostname));
+  await c.env.ROUTES.delete(manifestKey(deployment.id));
+  await c.env.BUCKET.delete(pendingManifestKey(deployment.id));
+  await db.delete(deployments).where(eq(deployments.id, deployment.id));
+  return c.json({ ok: true });
+});
+
 deploymentRoutes.post("/:id/promote", async (c) => {
   const domain = deployDomain(c);
   const db = c.get("db");

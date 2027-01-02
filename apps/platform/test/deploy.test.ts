@@ -296,6 +296,40 @@ describe("custom domains", () => {
   });
 });
 
+describe("removing deployments and projects", () => {
+  const site = (url: string) => call(url + "/", { token: "" });
+
+  it("removes a deployment, but not the one production serves", async () => {
+    const live = await deploySite("remove-a", "production", { "/index.html": "<h1>remove live</h1>" });
+    const preview = await deploySite("remove-a", "preview", { "/index.html": "<h1>remove preview</h1>" });
+    expect((await site(preview.deployment.url)).status).toBe(200);
+
+    expect((await api(`/v1/deployments/${live.deployment.id}`, { method: "DELETE" })).status).toBe(409);
+    expect((await api(`/v1/deployments/${preview.deployment.id}`, { method: "DELETE" })).status).toBe(200);
+    expect((await site(preview.deployment.url)).status).toBe(404);
+    expect((await api(`/v1/deployments/${preview.deployment.id}`)).status).toBe(404);
+    expect((await api(`/v1/deployments/${preview.deployment.id}`, { method: "DELETE" })).status).toBe(404);
+    expect((await site(live.deployment.productionUrl!)).status).toBe(200);
+  });
+
+  it("removes a project with every address it had, and frees the name", async () => {
+    const live = await deploySite("remove-b", "production", { "/index.html": "<h1>remove b</h1>" });
+    await api("/v1/projects/remove-b/domains", json({ hostname: "remove.customer.test" }));
+    expect((await site("https://remove.customer.test")).status).toBe(200);
+
+    expect((await api("/v1/projects/remove-b", { method: "DELETE" })).status).toBe(200);
+    expect((await site(live.deployment.url)).status).toBe(404);
+    expect((await site(live.deployment.productionUrl!)).status).toBe(404);
+    expect((await site("https://remove.customer.test")).status).toBe(404);
+    expect((await api("/v1/projects/remove-b")).status).toBe(404);
+    expect((await api("/v1/projects/remove-b", { method: "DELETE" })).status).toBe(404);
+
+    // The name and the domain can be used again.
+    await deploySite("remove-b", "production", { "/index.html": "<h1>remove b again</h1>" });
+    expect((await api("/v1/projects/remove-b/domains", json({ hostname: "remove.customer.test" }))).status).toBe(201);
+  });
+});
+
 describe("Git metadata on a deployment", () => {
   const git = { repo: "acme/site", sha: "c".repeat(40), ref: "feat/page" };
   const create = (extra: object) =>

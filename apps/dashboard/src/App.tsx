@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
-import { Link, NavLink, Route, Routes, useLocation, useParams } from "react-router";
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import {
   ApiError,
   api,
@@ -131,6 +131,7 @@ export function App() {
           <Route path="/tokens" element={<Tokens />} />
           <Route path="/projects/:name" element={<ProjectOverview />} />
           <Route path="/projects/:name/deployments" element={<ProjectDeployments />} />
+          <Route path="/projects/:name/settings" element={<ProjectSettings />} />
           <Route path="*" element={<p className="muted pad">Page not found.</p>} />
         </Routes>
       </main>
@@ -195,6 +196,7 @@ function Header({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
               Overview
             </NavLink>
             <NavLink to={`/projects/${project}/deployments`}>Deployments</NavLink>
+            <NavLink to={`/projects/${project}/settings`}>Settings</NavLink>
           </>
         ) : (
           <>
@@ -339,6 +341,7 @@ function DeployHelp() {
 type ProjectDetail = {
   project: Project & { productionDeploymentId: string | null };
   deployments: Deployment[];
+  domains: { hostname: string; createdAt: number }[];
 };
 
 function useProject(): [Load<ProjectDetail>, () => void, string] {
@@ -351,7 +354,7 @@ function ProjectOverview() {
   const [load, , name] = useProject();
   return (
     <Loaded load={load}>
-      {({ project, deployments }) => {
+      {({ project, deployments, domains }) => {
         const production = deployments.find((d) => d.current);
         return (
           <>
@@ -383,6 +386,14 @@ function ProjectOverview() {
                       <a href={project.productionUrl} target="_blank" rel="noreferrer">
                         {host(project.productionUrl)}
                       </a>
+                      {domains.map((d) => (
+                        <span key={d.hostname}>
+                          <br />
+                          <a href={`https://${d.hostname}`} target="_blank" rel="noreferrer">
+                            {d.hostname}
+                          </a>
+                        </span>
+                      ))}
                     </dd>
                     <dt>Status</dt>
                     <dd>
@@ -432,6 +443,17 @@ function ProjectDeployments() {
     }
   }
 
+  async function remove(d: Deployment) {
+    if (!confirm(`Remove deployment ${d.id}? ${host(d.url)} will stop working.`)) return;
+    setError(null);
+    try {
+      await api(`/deployments/${d.id}`, { method: "DELETE" });
+      reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   return (
     <>
       <div className="page-head">
@@ -439,8 +461,119 @@ function ProjectDeployments() {
       </div>
       {error && <p className="error">{error}</p>}
       <Loaded load={load}>
-        {({ deployments }) => <DeploymentList deployments={deployments} onPromote={promote} />}
+        {({ deployments }) => <DeploymentList deployments={deployments} onPromote={promote} onRemove={remove} />}
       </Loaded>
+    </>
+  );
+}
+
+function ProjectSettings() {
+  const [load, reload, name] = useProject();
+  const navigate = useNavigate();
+  const [hostname, setHostname] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const base = `/projects/${encodeURIComponent(name)}`;
+
+  async function run(action: () => Promise<unknown>, after: () => void) {
+    setError(null);
+    try {
+      await action();
+      after();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  function addDomain(e: FormEvent) {
+    e.preventDefault();
+    run(
+      () => api(`${base}/domains`, { method: "POST", body: { hostname } }),
+      () => {
+        setHostname("");
+        reload();
+      },
+    );
+  }
+
+  function removeDomain(domain: string) {
+    if (!confirm(`Stop serving this project on ${domain}?`)) return;
+    run(() => api(`${base}/domains/${encodeURIComponent(domain)}`, { method: "DELETE" }), reload);
+  }
+
+  function removeProject() {
+    const typed = prompt(
+      `This removes "${name}", all its deployments and its domains. Type the project name to confirm.`,
+    );
+    if (typed === null) return;
+    if (typed !== name) return setError("The name did not match. Nothing was removed.");
+    run(
+      () => api(base, { method: "DELETE" }),
+      () => navigate("/"),
+    );
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>Settings</h1>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <section className="card settings">
+        <h2>Domains</h2>
+        <p className="muted">
+          Serve this project's production deployment on a domain of your own. The domain must also be routed to your
+          Virga Worker on Cloudflare.
+        </p>
+        <form className="inline" onSubmit={addDomain}>
+          <input
+            aria-label="Domain"
+            value={hostname}
+            onChange={(e) => setHostname(e.target.value)}
+            placeholder="www.example.com"
+            maxLength={253}
+            required
+          />
+          <button className="button primary" type="submit">
+            Add
+          </button>
+        </form>
+        <Loaded load={load}>
+          {({ domains }) =>
+            domains.length === 0 ? (
+              <p className="muted">No custom domains yet.</p>
+            ) : (
+              <ul className="rows">
+                {domains.map((d) => (
+                  <li key={d.hostname} className="row">
+                    <div className="row-main">
+                      <a href={`https://${d.hostname}`} target="_blank" rel="noreferrer" className="strong">
+                        {d.hostname}
+                      </a>
+                      <span className="muted small">Added {ago(d.createdAt)}</span>
+                    </div>
+                    <div className="row-meta" />
+                    <div className="row-actions">
+                      <button type="button" className="button small danger" onClick={() => removeDomain(d.hostname)}>
+                        Remove
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </Loaded>
+      </section>
+      <section className="card settings">
+        <h2>Delete Project</h2>
+        <p className="muted">
+          Removes the project, every deployment and every domain. All of its addresses stop working. This cannot be
+          undone.
+        </p>
+        <button type="button" className="button danger" onClick={removeProject}>
+          Delete Project
+        </button>
+      </section>
     </>
   );
 }
@@ -448,9 +581,11 @@ function ProjectDeployments() {
 function DeploymentList({
   deployments,
   onPromote,
+  onRemove,
 }: {
   deployments: Deployment[];
   onPromote?: (d: Deployment) => void;
+  onRemove?: (d: Deployment) => void;
 }) {
   if (deployments.length === 0) return <p className="muted pad">No deployments yet.</p>;
   return (
@@ -490,6 +625,11 @@ function DeploymentList({
             {onPromote && d.status === "ready" && !d.current && (
               <button type="button" className="button small" onClick={() => onPromote(d)}>
                 Promote to Production
+              </button>
+            )}
+            {onRemove && !d.current && (
+              <button type="button" className="button small danger" onClick={() => onRemove(d)}>
+                Remove
               </button>
             )}
           </div>

@@ -109,6 +109,15 @@ virga rollback --project my-site
 
 A rollback is a promotion of an earlier deployment. Nothing is rebuilt or re-uploaded; only the production hostname changes. Visitors see the change within about a minute.
 
+## Remove deployments and projects
+
+```sh
+virga rm k3v9x0q2ab          # one deployment, by id or URL
+virga project rm my-site     # a project with all its deployments and domains
+```
+
+Both ask for confirmation; pass `--yes` in scripts. The deployment that production serves cannot be removed: promote another one first, or remove the project.
+
 ## Custom domains
 
 Serve a project's production deployment on a domain of your own, including an apex such as `example.com`:

@@ -19,6 +19,8 @@ Usage
   virga ls [--project <name>]                 List a project's deployments
   virga promote <deployment>                  Make a deployment the production one
                                               (takes a deployment id or URL)
+  virga rm <deployment> [--yes]               Remove a deployment (id or URL)
+  virga project rm <name> [--yes]             Remove a project and everything in it
   virga rollback [deployment]                 Go back to the previous production
                                               deployment, or to the one given
   virga domains ls [--project <name>]         List a project's custom domains
@@ -88,7 +90,8 @@ async function main(): Promise<void> {
       return listProjects();
     case "project":
       if (rest[0] === "ls" || rest[0] === "list") return listProjects();
-      throw new CliError("Only `virga project ls` is available.");
+      if (rest[0] === "rm" || rest[0] === "remove") return removeProject(rest[1], values.yes ?? false);
+      throw new CliError("Use `virga project ls` or `virga project rm <name>`.");
     case "deployments":
     case "ls":
     case "list":
@@ -96,6 +99,9 @@ async function main(): Promise<void> {
     case "domains":
     case "domain":
       return domains(rest, values.project);
+    case "rm":
+    case "remove":
+      return removeDeployment(rest[0], values.yes ?? false);
     case "rollback":
       return rollback(rest[0], values.project);
     case "promote":
@@ -172,6 +178,34 @@ async function promote(arg: string | undefined): Promise<void> {
   log(`Production for "${deployment.project}" now serves ${deployment.url}`);
   log("Visitors see the change within about a minute.");
   process.stdout.write(`${deployment.productionUrl ?? deployment.url}\n`);
+}
+
+/** Ask before removing something, unless --yes was given. Never proceeds silently without a terminal. */
+async function confirmRemoval(question: string, yes: boolean): Promise<void> {
+  if (yes) return;
+  if (!process.stdin.isTTY) throw new CliError("Nothing was removed. Pass --yes to confirm when not in a terminal.");
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  const answer = await prompt.question(`${question} [y/N] `);
+  prompt.close();
+  if (!/^y(es)?$/i.test(answer.trim())) throw new CliError("Nothing was removed.");
+}
+
+async function removeDeployment(arg: string | undefined, yes: boolean): Promise<void> {
+  const id = arg ? deploymentIdFrom(arg) : null;
+  if (!id)
+    throw new CliError(
+      "Give a deployment id or URL: virga rm <deployment>. To remove a project: virga project rm <name>.",
+    );
+  await confirmRemoval(`Remove deployment ${id}? Its address stops working.`, yes);
+  await new Client(await loadCredentials()).request("DELETE", `/v1/deployments/${id}`);
+  log(`Removed deployment ${id}.`);
+}
+
+async function removeProject(name: string | undefined, yes: boolean): Promise<void> {
+  if (!name) throw new CliError("Give the project: virga project rm <name>");
+  await confirmRemoval(`Remove project "${name}" with all its deployments and domains? This cannot be undone.`, yes);
+  await new Client(await loadCredentials()).request("DELETE", `/v1/projects/${encodeURIComponent(name)}`);
+  log(`Removed project "${name}".`);
 }
 
 async function domains(args: string[], projectArg: string | undefined): Promise<void> {
