@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type CompiledSource, compileSource, fillDestination, matchSource, parseRouting } from "./routing";
+import {
+  type CompiledSource,
+  compileSource,
+  fillDestination,
+  matchRule,
+  matchSource,
+  parseRouting,
+  type RuleRequest,
+} from "./routing";
 
 const compile = (source: string) => {
   const compiled = compileSource(source);
@@ -91,12 +99,34 @@ describe("parseRouting", () => {
 
   it("skips what it cannot honour, with a warning", () => {
     const parsed = parseRouting({
-      redirects: [{ source: "/a", destination: "/b", has: [{ type: "host", value: "x" }] }],
       rewrites: [{ source: "/api/(.*)", destination: "https://api.example.com/$1" }],
     });
     if ("error" in parsed) throw new Error(parsed.error);
     expect(parsed.routing).toBeNull();
-    expect(parsed.warnings).toHaveLength(2);
+    expect(parsed.warnings).toHaveLength(1);
+  });
+
+  it("compiles has and missing conditions", () => {
+    const parsed = parseRouting({
+      redirects: [
+        {
+          source: "/a",
+          destination: "/b",
+          has: [
+            { type: "header", key: "X-Beta", value: "on" },
+            { type: "host", value: "beta\\.example\\.com" },
+          ],
+          missing: [{ type: "cookie", key: "session" }],
+        },
+      ],
+    });
+    if ("error" in parsed) throw new Error(parsed.error);
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.routing?.redirects[0]?.has).toEqual([
+      { t: "header", k: "x-beta", v: "on" },
+      { t: "host", v: "beta\\.example\\.com" },
+    ]);
+    expect(parsed.routing?.redirects[0]?.missing).toEqual([{ t: "cookie", k: "session" }]);
   });
 
   it("rejects malformed rules", () => {
@@ -112,8 +142,62 @@ describe("parseRouting", () => {
       { headers: [{ source: "/a", headers: [{ key: "X-A", value: "x\r\nSet-Cookie: y" }] }] },
       { headers: [{ source: "/a", headers: [{ key: "Content-Length", value: "1" }] }] },
       { cleanUrls: "yes" },
+      { redirects: [{ source: "/a", destination: "/b", has: {} }] },
+      { redirects: [{ source: "/a", destination: "/b", has: [{ type: "ip", value: "1" }] }] },
+      { redirects: [{ source: "/a", destination: "/b", has: [{ type: "header" }] }] },
+      { redirects: [{ source: "/a", destination: "/b", has: [{ type: "host" }] }] },
+      { redirects: [{ source: "/a", destination: "/b", missing: [{ type: "query", key: "q", value: "(" }] }] },
     ]) {
       expect(parseRouting(bad)).toHaveProperty("error");
     }
+  });
+});
+
+describe("matchRule", () => {
+  const request = (over: Partial<Record<"host" | "path", string>> & { h?: object; c?: object; q?: object } = {}) =>
+    ({
+      path: over.path ?? "/a",
+      host: over.host ?? "example.com",
+      header: (name) => (over.h as Record<string, string> | undefined)?.[name] ?? null,
+      cookie: (name) => (over.c as Record<string, string> | undefined)?.[name] ?? null,
+      query: (name) => (over.q as Record<string, string> | undefined)?.[name] ?? null,
+    }) satisfies RuleRequest;
+  const rule = (extra: object) => {
+    const parsed = parseRouting({ redirects: [{ source: "/a", destination: "/b", ...extra }] });
+    if ("error" in parsed || !parsed.routing) throw new Error("bad rule");
+    return parsed.routing.redirects[0] as CompiledSource;
+  };
+
+  it("requires every has condition", () => {
+    const r = rule({
+      has: [
+        { type: "header", key: "X-Beta" },
+        { type: "query", key: "v", value: "\\d+" },
+      ],
+    });
+    expect(matchRule(r, request({ h: { "x-beta": "1" }, q: { v: "42" } }))).toEqual({});
+    expect(matchRule(r, request({ h: { "x-beta": "1" }, q: { v: "abc" } }))).toBeNull();
+    expect(matchRule(r, request({ q: { v: "42" } }))).toBeNull();
+    expect(matchRule(r, request({ path: "/other", h: { "x-beta": "1" }, q: { v: "42" } }))).toBeNull();
+  });
+
+  it("matches the whole value, not a part of it", () => {
+    const r = rule({ has: [{ type: "host", value: "beta\\.example\\.com" }] });
+    expect(matchRule(r, request({ host: "beta.example.com" }))).toEqual({});
+    expect(matchRule(r, request({ host: "beta.example.com.evil.test" }))).toBeNull();
+    expect(matchRule(r, request({ host: "notbeta.example.com" }))).toBeNull();
+  });
+
+  it("refuses when a missing condition holds", () => {
+    const r = rule({ missing: [{ type: "cookie", key: "session" }] });
+    expect(matchRule(r, request())).toEqual({});
+    expect(matchRule(r, request({ c: { session: "abc" } }))).toBeNull();
+  });
+
+  it("offers named groups from a condition to the destination", () => {
+    const r = rule({ has: [{ type: "query", key: "lang", value: "(?<lang>[a-z]{2})" }] });
+    const params = matchRule(r, request({ q: { lang: "fr" } }));
+    expect(params).toEqual({ lang: "fr" });
+    expect(fillDestination("/:lang/home", params ?? {})).toBe("/fr/home");
   });
 });

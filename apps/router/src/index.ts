@@ -1,4 +1,4 @@
-import { fillDestination, matchSource, type RoutingRules } from "@virga/config";
+import { fillDestination, matchRule, type RoutingRules, type RuleRequest } from "@virga/config";
 import { blobKey, type HostRecord, hostKey, manifestKey, type StoredManifest, unpackDeployment } from "@virga/db";
 import { contentTypeFor } from "./content-type";
 
@@ -45,9 +45,17 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
     return new Response(null, { status, headers: { location: target } });
   };
 
+  const ruleRequest: RuleRequest = {
+    path: rawPath,
+    host: hostname,
+    header: (name) => request.headers.get(name),
+    query: (name) => url.searchParams.get(name),
+    cookie: (name) => readCookie(request.headers.get("cookie"), name),
+  };
+
   if (routing) {
     for (const rule of routing.redirects) {
-      const params = matchSource(rule, rawPath);
+      const params = matchRule(rule, ruleRequest);
       if (params) return redirect(fillDestination(rule.to, params), rule.status);
     }
     const canonical = canonicalPath(rawPath, routing);
@@ -61,7 +69,7 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
   // rewrite for a single-page app does not swallow its own assets.
   if (!match?.path && routing) {
     for (const rule of routing.rewrites) {
-      const params = matchSource(rule, rawPath);
+      const params = matchRule(rule, ruleRequest);
       if (!params) continue;
       const destination = fillDestination(rule.to, params).split(/[?#]/)[0] as string;
       let decoded: string;
@@ -96,7 +104,7 @@ export async function handleDeploymentRequest(request: Request, env: RouterEnv, 
   });
   if (routing) {
     for (const rule of routing.headers) {
-      if (!matchSource(rule, rawPath)) continue;
+      if (!matchRule(rule, ruleRequest)) continue;
       for (const [name, value] of rule.headers) headers.set(name, value);
     }
     // The ETag is the content hash; a site's own rules must not replace it.
@@ -157,6 +165,17 @@ function resolve(
     if (routing?.trailingSlash === false) return { path: pathname + "/index.html" };
     // Otherwise redirect to add the slash, so relative links in the page resolve.
     return { redirect: true };
+  }
+  return null;
+}
+
+/** The value of one cookie from a Cookie header, or null. */
+function readCookie(header: string | null, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const equals = part.indexOf("=");
+    if (equals === -1) continue;
+    if (part.slice(0, equals).trim() === name) return part.slice(equals + 1).trim();
   }
   return null;
 }

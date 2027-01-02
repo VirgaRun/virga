@@ -29,4 +29,5 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - Custom domains for a project (`virga domains add`, `ls`, `rm`), including apex domains. With a control host set, it alone serves the dashboard
 - Remove a deployment (`virga rm`) or a whole project (`virga project rm`), from the CLI and the dashboard
 - A Settings tab per project in the dashboard, with domains and project deletion
+- `has` and `missing` conditions on redirects, rewrites and headers
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

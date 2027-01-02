@@ -11,7 +11,7 @@ Sites need redirects, rewrites and response headers, and projects coming from Ve
 - The rules use Vercel's names and meaning: `redirects`, `rewrites`, `headers`, `cleanUrls`, `trailingSlash`, with path-to-regexp `source` patterns. They are read from `virga.json` or, without one, `vercel.json`.
 - The API validates them and compiles each `source` to a regular expression when the deployment is created. The compiled rules are stored in the same KV value as the file manifest. A deployment without rules keeps the old, bare shape, so existing deployments need no migration.
 - Order on a request: redirects, then the canonical address under `cleanUrls` and `trailingSlash`, then files, then rewrites (only when no file matches), then the 404 page. Headers are added to file responses.
-- Rules Virga cannot honour yet (`has`/`missing` conditions, rewrites to another site) are skipped and reported as warnings by the CLI and the API. Malformed rules reject the deployment.
+- Rules Virga cannot honour yet (rewrites to another site) are skipped and reported as warnings by the CLI and the API. Malformed rules reject the deployment.
 
 ## Consequences
 

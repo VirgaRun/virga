@@ -146,7 +146,8 @@ describe("routing rules from vercel.json", () => {
     }
     const done = await api(`/v1/deployments/${body.deployment.id}/finalize`, { method: "POST" });
     const { deployment } = (await done.json()) as { deployment: { url: string } };
-    const get = (path: string) => call(deployment.url + path, { token: "", redirect: "manual" });
+    const get = (path: string, headers?: Record<string, string>) =>
+      call(deployment.url + path, { token: "", redirect: "manual", headers });
     return { get, warnings: body.warnings };
   }
 
@@ -224,6 +225,26 @@ describe("routing rules from vercel.json", () => {
     expect(await (await get("/about/")).text()).toBe(PAGES["/about.html"]);
     expect(await (await get("/docs/")).text()).toBe(PAGES["/docs/index.html"]);
     expect((await get("/assets/app.js")).status).toBe(200);
+  });
+
+  it("applies has and missing conditions", async () => {
+    const { get } = await deployWith("rules-conditions", {
+      redirects: [
+        { source: "/", destination: "/about", has: [{ type: "query", key: "go", value: "about" }] },
+        { source: "/docs/", destination: "/", missing: [{ type: "cookie", key: "member" }] },
+      ],
+      headers: [
+        { source: "/(.*)", has: [{ type: "header", key: "X-Debug" }], headers: [{ key: "X-Seen", value: "yes" }] },
+      ],
+    });
+    expect((await get("/")).status).toBe(200);
+    expect((await get("/?go=home")).status).toBe(200);
+    expect((await get("/?go=about")).headers.get("location")).toBe("/about?go=about");
+    expect((await get("/docs/")).status).toBe(308);
+    const member = await get("/docs/", { cookie: "theme=dark; member=1", "x-debug": "1" });
+    expect(member.status).toBe(200);
+    expect(member.headers.get("x-seen")).toBe("yes");
+    expect((await get("/about")).headers.get("x-seen")).toBeNull();
   });
 
   it("reports skipped rules and rejects malformed ones", async () => {
