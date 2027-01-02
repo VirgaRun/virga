@@ -21,44 +21,48 @@ Virga finds what to upload by itself. The first match wins:
 1. `virga.json`, if you have added one
 2. `outputDirectory` in your `vercel.json`
 3. `.vercel/output/static`, the result of `vercel build`
-4. the current directory
+4. the directory your framework's build writes, for the [frameworks Virga knows](/docs/frameworks/)
+5. the current directory
+
+Build before you deploy: `virga build` runs your `buildCommand` from `vercel.json`, or your `build` script. A project that has not been built is not uploaded.
 
 Redirects, rewrites, headers, `cleanUrls` and `trailingSlash` from your `vercel.json` are applied as they are. If the file has settings Virga does not apply yet, the CLI names them before it deploys. It never ignores them silently.
 
 ## Commands
 
-| Vercel                                           | Virga                                           | Status                                                                                   |
-| ------------------------------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `vercel`                                         | `virga`                                         | Works                                                                                    |
-| `vercel --prod`                                  | `virga --prod`                                  | Works                                                                                    |
-| `vercel deploy [dir]`                            | `virga deploy [dir]`                            | Works                                                                                    |
-| `vercel ls`                                      | `virga ls`                                      | Works                                                                                    |
-| `vercel promote <url>`                           | `virga promote <url>`                           | Works                                                                                    |
-| `vercel rollback [url]`                          | `virga rollback [url]`                          | Works                                                                                    |
-| `vercel project ls`, `project rm`                | `virga project ls`, `project rm`                | Works                                                                                    |
-| `vercel remove <deployment>`                     | `virga rm <deployment>`                         | Works                                                                                    |
-| `vercel whoami`, `login`, `logout`               | the same                                        | Works; login uses a token                                                                |
-| `--token`, `-t`, `--yes`, `-y`                   | the same                                        | Works                                                                                    |
-| `vercel deploy --prebuilt`                       | `virga`                                         | Static files only                                                                        |
-| `vercel build`                                   |                                                 | Planned, with builds                                                                     |
-| `vercel dev`                                     |                                                 | Planned                                                                                  |
-| `vercel env ls`, `env add`, `env rm`, `env pull` | `virga env ls`, `env add`, `env rm`, `env pull` | Works, with the same three environments. `vercel pull` is not there yet                  |
-| `vercel domains add`, `ls`, `rm`                 | `virga domains add`, `ls`, `rm`                 | Works; on your own install you also route the domain to the Worker                       |
-| `vercel alias`, `certs`                          |                                                 | Not needed: certificates come from Cloudflare                                            |
-| `vercel logs`, `inspect`                         |                                                 | Planned                                                                                  |
-| `vercel link`                                    |                                                 | Not needed: the project name comes from `--project`, `virga.json`, or the directory name |
-| `vercel git connect`, `git disconnect`           | `virga git connect`, `git disconnect`           | Works; it lets the repository's workflows deploy without a token                         |
-| `vercel project add`                             | `virga project add`                             | Works                                                                                    |
+| Vercel                                           | Virga                                           | Status                                                                                                 |
+| ------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `vercel`                                         | `virga`                                         | Works                                                                                                  |
+| `vercel --prod`                                  | `virga --prod`                                  | Works                                                                                                  |
+| `vercel deploy [dir]`                            | `virga deploy [dir]`                            | Works                                                                                                  |
+| `vercel ls`                                      | `virga ls`                                      | Works                                                                                                  |
+| `vercel promote <url>`                           | `virga promote <url>`                           | Works                                                                                                  |
+| `vercel rollback [url]`                          | `virga rollback [url]`                          | Works                                                                                                  |
+| `vercel project ls`, `project rm`                | `virga project ls`, `project rm`                | Works                                                                                                  |
+| `vercel remove <deployment>`                     | `virga rm <deployment>`                         | Works                                                                                                  |
+| `vercel whoami`, `login`, `logout`               | the same                                        | Works; login uses a token                                                                              |
+| `--token`, `-t`, `--yes`, `-y`                   | the same                                        | Works                                                                                                  |
+| `vercel deploy --prebuilt`                       | `virga`                                         | Static files only                                                                                      |
+| `vercel build`                                   | `virga build`                                   | Runs your build command. It does not write `.vercel/output`; your framework writes its usual directory |
+| `vercel dev`                                     |                                                 | Planned                                                                                                |
+| `vercel env ls`, `env add`, `env rm`, `env pull` | `virga env ls`, `env add`, `env rm`, `env pull` | Works, with the same three environments. `vercel pull` is not there yet                                |
+| `vercel domains add`, `ls`, `rm`                 | `virga domains add`, `ls`, `rm`                 | Works; on your own install you also route the domain to the Worker                                     |
+| `vercel alias`, `certs`                          |                                                 | Not needed: certificates come from Cloudflare                                                          |
+| `vercel logs`, `inspect`                         |                                                 | Planned                                                                                                |
+| `vercel link`                                    |                                                 | Not needed: the project name comes from `--project`, `virga.json`, or the directory name               |
+| `vercel git connect`, `git disconnect`           | `virga git connect`, `git disconnect`           | Works; it lets the repository's workflows deploy without a token                                       |
+| `vercel project add`                             | `virga project add`                             | Works                                                                                                  |
 
 ## `vercel.json`
 
-| Setting                                                        | Status                                                                                                 |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `outputDirectory`                                              | Applied                                                                                                |
-| `redirects`, `rewrites`, `headers`                             | Applied, including `has` and `missing` conditions. Rewrites to another site are skipped with a warning |
-| `cleanUrls`, `trailingSlash`                                   | Applied                                                                                                |
-| `buildCommand`, `installCommand`, `framework`, `ignoreCommand` | Planned, with builds                                                                                   |
-| `functions`, `crons`, `regions`, `images`                      | Planned, with server-side code                                                                         |
+| Setting                                   | Status                                                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `outputDirectory`                         | Applied                                                                                                 |
+| `redirects`, `rewrites`, `headers`        | Applied, including `has` and `missing` conditions. Rewrites to another site are skipped with a warning  |
+| `cleanUrls`, `trailingSlash`              | Applied                                                                                                 |
+| `buildCommand`, `framework`               | Applied: `virga build` runs the command, and `framework` picks the preset. Framework names are Vercel's |
+| `installCommand`, `ignoreCommand`         | Planned, with builds on Virga. Install dependencies yourself before `virga build`                       |
+| `functions`, `crons`, `regions`, `images` | Planned, with server-side code                                                                          |
 
 ## The platform
 

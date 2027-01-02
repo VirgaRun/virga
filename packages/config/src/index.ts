@@ -100,6 +100,31 @@ export interface ProjectConfig {
   name?: string;
   /** Directory to upload, relative to the project root. Defaults to ".". */
   outputDirectory?: string;
+  /** What `virga build` runs. Defaults to the package manager's build script. */
+  buildCommand?: string;
+  /** A framework slug such as "astro", or null for none. Unset means: detect it. */
+  framework?: string | null;
+}
+
+/** Read `buildCommand` and `framework`, which virga.json and vercel.json share. */
+function readBuildSettings(
+  raw: Record<string, unknown>,
+  file: string,
+): { buildCommand?: string; framework?: string | null } | { error: string } {
+  const out: { buildCommand?: string; framework?: string | null } = {};
+  if (raw.buildCommand !== undefined && raw.buildCommand !== null) {
+    if (typeof raw.buildCommand !== "string" || raw.buildCommand.trim().length === 0) {
+      return { error: `${file}: buildCommand must be a non-empty string.` };
+    }
+    out.buildCommand = raw.buildCommand;
+  }
+  if (raw.framework !== undefined) {
+    if (raw.framework !== null && typeof raw.framework !== "string") {
+      return { error: `${file}: framework must be a string or null.` };
+    }
+    out.framework = raw.framework;
+  }
+  return out;
 }
 
 export function parseProjectConfig(text: string): { config: ProjectConfig } | { error: string } {
@@ -126,7 +151,9 @@ export function parseProjectConfig(text: string): { config: ProjectConfig } | { 
     }
     config.outputDirectory = outputDirectory;
   }
-  return { config };
+  const build = readBuildSettings(raw as Record<string, unknown>, "virga.json");
+  if ("error" in build) return build;
+  return { config: { ...config, ...build } };
 }
 
 /**
@@ -135,6 +162,8 @@ export function parseProjectConfig(text: string): { config: ProjectConfig } | { 
  */
 export interface VercelConfig {
   outputDirectory?: string;
+  buildCommand?: string;
+  framework?: string | null;
   /** Keys that are present but that Virga does not apply yet. */
   unsupported: string[];
 }
@@ -146,10 +175,8 @@ const VERCEL_KEYS_NOT_APPLIED = [
   "crons",
   "regions",
   "images",
-  "buildCommand",
   "installCommand",
   "devCommand",
-  "framework",
   "ignoreCommand",
   "git",
   "github",
@@ -170,7 +197,9 @@ export function parseVercelConfig(text: string): { config: VercelConfig } | { er
   if (typeof record.outputDirectory === "string" && record.outputDirectory.length > 0) {
     config.outputDirectory = record.outputDirectory;
   }
-  return { config };
+  const build = readBuildSettings(record, "vercel.json");
+  if ("error" in build) return build;
+  return { config: { ...config, ...build } };
 }
 
 /** Where a deployment's files came from, when the deploy ran from a Git checkout. */
@@ -216,6 +245,7 @@ export function parseGitMeta(input: unknown): { git: GitMeta | null } | { error:
 }
 
 export * from "./env";
+export * from "./frameworks";
 export * from "./routing";
 
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

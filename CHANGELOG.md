@@ -34,6 +34,8 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - GitHub Actions can deploy with no stored token: connect a repository to a project (`virga git connect`) and the workflow proves its identity to get fifteen minutes of access to that project only
 - A connected repository is pinned to GitHub's permanent id, and can be limited to one production branch (`--production-branch`)
 - Environment variables per project and environment, stored encrypted: `virga env ls`, `env add`, `env rm`, `env pull`, a card in project Settings, and `command: env-pull` in the GitHub Action
+- Framework detection: `virga` deploys the build output of Astro, Vite, Next.js (static export), SvelteKit, Nuxt, Gatsby, Docusaurus, VitePress, Eleventy, Hugo and others with no configuration, and refuses to upload a project that has not been built
+- `virga build`, and `buildCommand` and `framework` in `virga.json` and `vercel.json`
 - `virga project add`
 - Stored files that no deployment uses are deleted about a day after the last deployment using them is removed; deployments that never finish are removed after a day
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

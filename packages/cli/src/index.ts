@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -24,6 +25,8 @@ Usage
   virga [dir] [--prod]                        Deploy (same as "virga deploy")
   virga deploy [dir] [--project <name>] [--prod]
                                               Deploy a directory of static files
+  virga build                                 Run the project's build (its "build" script, or
+                                              "buildCommand" from virga.json or vercel.json)
   virga ls [--project <name>]                 List a project's deployments
   virga promote <deployment>                  Make a deployment the production one
                                               (takes a deployment id or URL)
@@ -62,7 +65,9 @@ What gets deployed, first match wins:
   virga.json         { "name": "my-site", "outputDirectory": "dist" }
   vercel.json        its "outputDirectory"
   .vercel/output     the static files from "vercel build"
+  a known framework  where its build writes: dist for Astro and Vite, out for Next.js, ...
   otherwise          the current directory
+A project that has not been built is not uploaded: build it, or name the directory.
 
 Options
   -t, --token <token>                         Use this token for one command
@@ -87,6 +92,8 @@ async function main(): Promise<void> {
       prod: { type: "boolean" },
       "production-branch": { type: "string" },
       environment: { type: "string" },
+      // Accepted for compatibility with `vercel deploy --prebuilt`: Virga always uploads what is already built.
+      prebuilt: { type: "boolean" },
       // Accepted for compatibility with `vercel env add --force`; setting always replaces.
       force: { type: "boolean" },
     },
@@ -138,6 +145,8 @@ async function main(): Promise<void> {
       return rollback(rest[0], values.project);
     case "promote":
       return promote(rest[0]);
+    case "build":
+      return build();
     case "deploy":
       return deploy(rest[0], values.project, prod);
     default: {
@@ -412,9 +421,56 @@ async function rollback(arg: string | undefined, projectArg: string | undefined)
   return promote(previous.id);
 }
 
+async function build(): Promise<void> {
+  const config = await resolveProject(".");
+  if (!config.buildCommand) {
+    throw new CliError(
+      'Nothing to build: there is no "build" script in package.json and no buildCommand in virga.json.',
+    );
+  }
+  log(`Running: ${config.buildCommand}`);
+  // The command comes from the project's own files, like an npm script.
+  const child = spawn(config.buildCommand, { shell: true, stdio: "inherit", env: { ...process.env, VIRGA: "1" } });
+  const code = await new Promise<number | null>((done, fail) => {
+    child.on("error", fail);
+    child.on("close", done);
+  });
+  if (code !== 0) throw new CliError(`The build failed (${config.buildCommand} exited with ${code ?? "a signal"}).`);
+  const built = await resolveProject(".");
+  if (built.outputDirectory) log(`Built. \`virga deploy\` will upload ${built.outputDirectory}.`);
+}
+
+/**
+ * Refuse to upload what looks like a project's source instead of its built
+ * site. Naming the directory on the command line always overrides this.
+ */
+async function checkBuilt(config: Awaited<ReturnType<typeof resolveProject>>): Promise<void> {
+  const how = config.buildCommand ? `Build it first with \`virga build\` (${config.buildCommand})` : "Build it first";
+  if (config.framework && config.missingOutput) {
+    const where = config.missingOutput.map((dir) => `\`${dir}\``).join(" or ");
+    throw new CliError(
+      `This is a ${config.framework.name} project, but its build output (${where}) is not there. ${how}, or name the directory to deploy: virga deploy <dir>.${config.framework.hint ? `\n${config.framework.hint}` : ""}`,
+    );
+  }
+  if (!config.outputDirectory && config.hasPackageJson) {
+    const index = await stat("index.html").catch(() => null);
+    if (!index) {
+      throw new CliError(
+        `This directory has a package.json and no index.html, so it looks like source code, not a built site. ${how}, then name the directory to deploy: virga deploy <dir> (or set "outputDirectory" in virga.json).`,
+      );
+    }
+  }
+}
+
 async function deploy(dirArg: string | undefined, projectArg: string | undefined, prod: boolean): Promise<void> {
   const config = await resolveProject(".");
   for (const warning of config.warnings) log(`Note: ${warning}`);
+  if (!dirArg) {
+    await checkBuilt(config);
+    if (config.source === "framework" && config.framework) {
+      log(`Detected ${config.framework.name}: deploying ${config.outputDirectory}`);
+    }
+  }
   const root = resolve(dirArg ?? config.outputDirectory ?? ".");
   const project = projectArg ?? config.name ?? slugifyProjectName(basename(process.cwd()));
   const nameError = validateProjectName(project);
@@ -424,6 +480,9 @@ async function deploy(dirArg: string | undefined, projectArg: string | undefined
   const client = new Client((await actionsCredentials(project)) ?? (await loadCredentials()));
   const files = await collectFiles(root);
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
+  if (!files.some((f) => f.path === "/index.html")) {
+    log("Note: there is no index.html at the top of this directory, so the site's front page will not be found.");
+  }
   log(`Deploying ${files.length} files (${formatBytes(totalSize)}) from ${root} to project "${project}"`);
 
   const created = await client.request<{ deployment: DeploymentInfo; missing: string[] }>("POST", "/v1/deployments", {
