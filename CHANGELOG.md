@@ -36,6 +36,7 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - Environment variables per project and environment, stored encrypted: `virga env ls`, `env add`, `env rm`, `env pull`, a card in project Settings, and `command: env-pull` in the GitHub Action
 - Framework detection: `virga` deploys the build output of Astro, Vite, Next.js (static export), SvelteKit, Nuxt, Gatsby, Docusaurus, VitePress, Eleventy, Hugo and others with no configuration, and refuses to upload a project that has not been built
 - `virga build`, and `buildCommand` and `framework` in `virga.json` and `vercel.json`
+- `virga link` and `virga pull`, as in the Vercel CLI
 - Preview retention: `virga retention 30` removes a project's preview deployments once they are older than that
 - Password protection for a project's previews or for every address: `virga protect`, a dashboard card and an API
 - An MCP server at `/v1/mcp`, so an AI agent can list projects, deploy a small site, promote, and manage domains and environment variables with an access token

@@ -21,6 +21,15 @@ virga login --api https://virga.example.com
 
 You are asked for an access token. Create one on the **Tokens** page of the dashboard, or use the server's bootstrap token. The login is saved to `~/.config/virga/config.json`, readable only by you.
 
+## Link a directory to a project
+
+```sh
+virga link            # uses the name in virga.json, or the directory's name
+virga link my-site
+```
+
+This writes the project's name to `virga.json`, keeping whatever else the file holds, and creates the project if it does not exist. Commit the file so that everyone deploys to the same project. Linking is optional: without it, the name comes from `--project` or the directory.
+
 ## Deploy
 
 ```sh
