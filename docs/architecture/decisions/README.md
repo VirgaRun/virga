@@ -18,3 +18,4 @@ Each file records one decision: what was decided, why, and what follows from it.
 | 0008 | [Routing rules are compiled at deploy time and stored with the manifest](0008-routing-rules.md)     | Accepted |
 | 0009 | [Custom domains, and the control host as the only dashboard](0009-custom-domains.md)                | Accepted |
 | 0010 | [GitHub Actions deploys with its own identity, not a stored token](0010-github-actions-identity.md) | Accepted |
+| 0011 | [Count the deployments that use a file; collect files nothing uses](0011-stored-file-clean-up.md)   | Accepted |

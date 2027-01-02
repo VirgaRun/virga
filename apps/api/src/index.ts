@@ -9,6 +9,7 @@ import { actionsAuthRoutes } from "./oidc";
 import { openapi } from "./openapi";
 import { HttpError } from "./util";
 
+export { collectGarbage, type GarbageReport } from "./blobs";
 export type { ApiEnv } from "./env";
 export { openapi } from "./openapi";
 

@@ -391,14 +391,14 @@ var Client = class {
   }
   async uploadBlob(sha256, bytes) {
     let lastError;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       try {
         await this.send("PUT", `/v1/blobs/${sha256}`, bytes, "application/octet-stream");
         return;
       } catch (e) {
         lastError = e;
         if (!(e instanceof ApiError) || !e.retryable) throw e;
-        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 1e3 * 2 ** attempt));
       }
     }
     throw lastError;
@@ -426,17 +426,24 @@ var Client = class {
     }
     if (!res.ok) {
       const message = json?.error?.message ?? `HTTP ${res.status} from the server.`;
-      throw new ApiError(message, res.status >= 500);
+      const missing = json?.error?.missing;
+      throw new ApiError(
+        message,
+        res.status >= 500,
+        Array.isArray(missing) ? missing.filter((m) => typeof m === "string") : []
+      );
     }
     return json;
   }
 };
 var ApiError = class extends CliError {
-  constructor(message, retryable) {
+  constructor(message, retryable, missing = []) {
     super(message);
     this.retryable = retryable;
+    this.missing = missing;
   }
   retryable;
+  missing;
 };
 
 // src/files.ts
@@ -844,21 +851,30 @@ async function deploy(dirArg, projectArg, prod) {
     routing: config.routing
   });
   const byHash = new Map(files.map((f) => [f.sha256, f]));
-  const queue = created.missing.map((sha256) => byHash.get(sha256));
-  log(
-    queue.length === 0 ? "All files already uploaded." : `Uploading ${queue.length} new file${queue.length === 1 ? "" : "s"}`
-  );
-  await Promise.all(
-    Array.from({ length: Math.min(6, queue.length) }, async () => {
-      for (let file = queue.pop(); file; file = queue.pop()) {
-        await client.uploadBlob(file.sha256, await readFile4(file.absolutePath));
-      }
-    })
-  );
-  const { deployment } = await client.request(
-    "POST",
-    `/v1/deployments/${created.deployment.id}/finalize`
-  );
+  const uploadAll = async (hashes) => {
+    const queue = hashes.map((sha256) => byHash.get(sha256)).filter((f) => f !== void 0);
+    await Promise.all(
+      Array.from({ length: Math.min(6, queue.length) }, async () => {
+        for (let file = queue.pop(); file; file = queue.pop()) {
+          await client.uploadBlob(file.sha256, await readFile4(file.absolutePath));
+        }
+      })
+    );
+  };
+  const count = created.missing.length;
+  log(count === 0 ? "All files already uploaded." : `Uploading ${count} new file${count === 1 ? "" : "s"}`);
+  await uploadAll(created.missing);
+  const finalize = () => client.request("POST", `/v1/deployments/${created.deployment.id}/finalize`);
+  let result;
+  for (let round = 0; !result; round++) {
+    try {
+      result = await finalize();
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.missing.length === 0 || round >= 3) throw e;
+      await uploadAll(e.missing);
+    }
+  }
+  const { deployment } = result;
   log(`Ready: ${deployment.url}`);
   if (deployment.productionUrl) log(`Production: ${deployment.productionUrl}`);
   process.stdout.write((deployment.productionUrl ?? deployment.url) + "\n");

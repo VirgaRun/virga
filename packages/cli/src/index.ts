@@ -3,7 +3,7 @@ import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { slugifyProjectName, validateProjectName } from "@virga/config";
-import { Client, type DeploymentInfo } from "./client";
+import { ApiError, Client, type DeploymentInfo } from "./client";
 import {
   actionsCredentials,
   CliError,
@@ -326,24 +326,34 @@ async function deploy(dirArg: string | undefined, projectArg: string | undefined
   });
 
   const byHash = new Map(files.map((f) => [f.sha256, f]));
-  const queue = created.missing.map((sha256) => byHash.get(sha256)!);
-  log(
-    queue.length === 0
-      ? "All files already uploaded."
-      : `Uploading ${queue.length} new file${queue.length === 1 ? "" : "s"}`,
-  );
-  await Promise.all(
-    Array.from({ length: Math.min(6, queue.length) }, async () => {
-      for (let file = queue.pop(); file; file = queue.pop()) {
-        await client.uploadBlob(file.sha256, await readFile(file.absolutePath));
-      }
-    }),
-  );
+  const uploadAll = async (hashes: string[]) => {
+    const queue = hashes.map((sha256) => byHash.get(sha256)).filter((f) => f !== undefined);
+    await Promise.all(
+      Array.from({ length: Math.min(6, queue.length) }, async () => {
+        for (let file = queue.pop(); file; file = queue.pop()) {
+          await client.uploadBlob(file.sha256, await readFile(file.absolutePath));
+        }
+      }),
+    );
+  };
+  const count = created.missing.length;
+  log(count === 0 ? "All files already uploaded." : `Uploading ${count} new file${count === 1 ? "" : "s"}`);
+  await uploadAll(created.missing);
 
-  const { deployment } = await client.request<{ deployment: DeploymentInfo }>(
-    "POST",
-    `/v1/deployments/${created.deployment.id}/finalize`,
-  );
+  const finalize = () =>
+    client.request<{ deployment: DeploymentInfo }>("POST", `/v1/deployments/${created.deployment.id}/finalize`);
+  let result: { deployment: DeploymentInfo } | undefined;
+  for (let round = 0; !result; round++) {
+    try {
+      result = await finalize();
+    } catch (e) {
+      // The server may have cleaned up a file it first reported as present. It
+      // says which; upload those and finish.
+      if (!(e instanceof ApiError) || e.missing.length === 0 || round >= 3) throw e;
+      await uploadAll(e.missing);
+    }
+  }
+  const { deployment } = result;
   log(`Ready: ${deployment.url}`);
   if (deployment.productionUrl) log(`Production: ${deployment.productionUrl}`);
   process.stdout.write((deployment.productionUrl ?? deployment.url) + "\n");

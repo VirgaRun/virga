@@ -128,6 +128,8 @@ virga project rm my-site     # a project with all its deployments and domains
 
 Both ask for confirmation; pass `--yes` in scripts. The deployment that production serves cannot be removed: promote another one first, or remove the project.
 
+Files are shared between deployments, so removing one frees only the files no other deployment uses. The server deletes those about a day later.
+
 ## Custom domains
 
 Serve a project's production deployment on a domain of your own, including an apex such as `example.com`:

@@ -115,6 +115,10 @@ Then sign in to your dashboard straight away. **The first person to sign in with
 
 The app asks for read access to code, and write access to pull requests, deployments and commit statuses. Today Virga uses it for sign-in and accepts its webhooks; deploying on push is on the [roadmap](/docs/roadmap/).
 
+## Storage clean-up
+
+Nothing to set up. Once an hour the Worker deletes stored files that no deployment has used for a day, and removes deployments that were started more than a day ago and never finished. The first runs after an update also count the files of deployments made before the update, twenty deployments per run; nothing is deleted for a team until all of its deployments are counted.
+
 ## Moving to another domain
 
 Change the `DEPLOY_DOMAIN` and `CONTROL_HOST` secrets, route the new names as in step 3, and add the new callback and webhook addresses to your GitHub App. Then promote each project's production deployment once (`virga promote <id>`), which writes its address under the new domain. Deployments made before the move keep their old addresses.

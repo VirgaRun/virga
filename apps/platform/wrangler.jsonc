@@ -9,6 +9,8 @@
   // `wrangler secret put`), so a redeploy must not wipe them.
   "keep_vars": true,
   "observability": { "enabled": true },
+  // Hourly clean-up of stored files that no deployment uses any more.
+  "triggers": { "crons": ["17 * * * *"] },
   "assets": {
     "directory": "../dashboard/dist",
     "binding": "ASSETS",
