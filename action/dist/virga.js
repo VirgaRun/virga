@@ -502,6 +502,59 @@ function parseVercelConfig(text2) {
   return { config: { ...config, ...build2 } };
 }
 
+// package.json
+var package_default = {
+  name: "virga",
+  version: "0.1.0",
+  description: "Command line for Virga, the open-source deployment platform on Cloudflare.",
+  license: "AGPL-3.0-only",
+  type: "module",
+  bin: {
+    virga: "./dist/virga.js"
+  },
+  files: [
+    "dist",
+    "README.md"
+  ],
+  engines: {
+    node: ">=22"
+  },
+  scripts: {
+    build: "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --banner:js='#!/usr/bin/env node' --outfile=dist/virga.js",
+    typecheck: "tsc -p tsconfig.json",
+    test: "vitest run"
+  },
+  devDependencies: {
+    "@types/node": "^26.6.12",
+    "@virga/config": "workspace:*",
+    "@virga/db": "workspace:*",
+    "@virga/router": "workspace:*",
+    dotenv: "16.3.1",
+    esbuild: "^0.28.2",
+    typescript: "^7.1.2",
+    vitest: "^5.1.2"
+  },
+  repository: {
+    type: "git",
+    url: "git+https://github.com/VirgaRun/virga.git",
+    directory: "packages/cli"
+  },
+  bugs: "https://github.com/VirgaRun/virga/issues",
+  homepage: "https://virga.run",
+  keywords: [
+    "virga",
+    "deploy",
+    "cloudflare",
+    "workers",
+    "hosting",
+    "cli"
+  ],
+  publishConfig: {
+    access: "public",
+    provenance: true
+  }
+};
+
 // src/credentials.ts
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -1427,6 +1480,7 @@ A project that has not been built is not uploaded: build it, or name the directo
 
 Options
   -t, --token <token>                         Use this token for one command
+  -v, --version                               Print the version
   -y, --yes                                   Accepted for compatibility; Virga never prompts on deploy
 
 Environment
@@ -1438,6 +1492,7 @@ async function main() {
     allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
       api: { type: "string" },
       token: { type: "string", short: "t" },
       yes: { type: "boolean", short: "y" },
@@ -1453,6 +1508,11 @@ async function main() {
     }
   });
   const [command, ...rest] = positionals;
+  if (values.version) {
+    process.stdout.write(`${package_default.version}
+`);
+    return;
+  }
   if (values.help || command === "help") {
     process.stdout.write(HELP);
     return;
@@ -1945,6 +2005,8 @@ function formatBytes(n) {
 main().catch((e) => {
   if (e instanceof CliError) {
     log(`Error: ${e.message}`);
+  } else if (e instanceof TypeError && String(e.code).startsWith("ERR_PARSE_ARGS")) {
+    log(`Error: ${e.message.split(". ")[0]}. Run "virga --help" for the options.`);
   } else {
     console.error(e);
   }
