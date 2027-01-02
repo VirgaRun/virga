@@ -14,17 +14,20 @@ Deploy a site from the command line, get a preview URL for every deploy and a pr
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
 
 > [!NOTE]
-> Virga is an early preview. It deploys **static sites** today. Builds, Git integration and framework support are planned, in the order set out in the [roadmap](docs/plan.md). It has been tested locally; installing into a live Cloudflare account is new ground, so expect rough edges.
+> Virga is an early preview. It deploys **static sites** today, including the output of any framework's static build. Builds on Virga's side and server-side code are planned, in the order set out in the [roadmap](docs/plan.md). [virga.run](https://virga.run) is itself served by Virga.
 
 ![The Virga dashboard showing a project's deployments](docs/images/dashboard.png)
 
 ## What it does today
 
 - **Deploy from the CLI.** `virga deploy` uploads a folder of static files and prints its URL.
+- **Deploy on every push.** A [GitHub Action](apps/web/src/pages/docs/deploy-from-github.md) deploys production from your main branch and comments a preview address on each pull request.
 - **Preview and production URLs.** Every deployment keeps a permanent address. `--prod` points the project's production address at the new one.
-- **Fast repeat deploys.** Files are stored by content hash, so only what changed is uploaded.
 - **Instant rollback.** Promote any earlier deployment back to production; no files are re-uploaded.
-- **Dashboard.** Projects, deployments and access tokens, with GitHub sign-in.
+- **Custom domains.** Serve a project on a domain of your own, including the apex.
+- **Redirects, rewrites and headers,** with the syntax of a `vercel.json`.
+- **Made for moving from Vercel.** The CLI uses the same commands and reads your existing `vercel.json`; the [migration guide](apps/web/src/pages/docs/migrate-from-vercel.md) lists what works.
+- **Dashboard.** Projects, deployments, domains and access tokens, with GitHub sign-in.
 - **Yours.** One Worker with D1, KV and R2, all inside your own Cloudflare account.
 
 ## Quick start
@@ -102,10 +105,10 @@ The Worker looks at each request's hostname. Your control hostname gets the dash
 
 ## Roadmap
 
-1. **Foundations** (now): static deploys, dashboard, CLI
-2. **The deploy loop:** Git integration, builds, environment variables, logs, rollback
+1. **Foundations** (done): static deploys, dashboard, CLI, rollback
+2. **The deploy loop** (in progress): deploys from GitHub and custom domains work; builds on Cloudflare, environment variables and logs are next
 3. **Frameworks:** Next.js first, then Astro, SvelteKit, React Router and Nuxt
-4. **Edge features:** custom domains, image optimisation, cron jobs
+4. **Edge features:** server-side code, image optimisation, cron jobs
 5. **Platform:** team roles, analytics, storage add-ons
 6. **Virga Cloud:** a hosted option for people who would rather not self-host
 

@@ -30,4 +30,5 @@ Notable changes to Virga are recorded here. The format follows [Keep a Changelog
 - Remove a deployment (`virga rm`) or a whole project (`virga project rm`), from the CLI and the dashboard
 - A Settings tab per project in the dashboard, with domains and project deletion
 - `has` and `missing` conditions on redirects, rewrites and headers
+- The GitHub Action records a GitHub deployment, so pull requests show a "View deployment" button
 - Logo, and a redesigned dashboard: breadcrumb header, tabs, project grid, production overview with a live preview

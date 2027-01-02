@@ -46,10 +46,27 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   echo "**Virga $kind deployment:** $url" >>"$GITHUB_STEP_SUMMARY"
 fi
 
+# Record a GitHub deployment with its address, so the pull request and the
+# repository page show where the commit is running.
+commit="${VIRGA_GIT_SHA:-${GITHUB_SHA:-}}"
+if [ "${INPUT_GITHUB_DEPLOYMENT:-true}" = "true" ] && [ -n "${GH_TOKEN:-}" ] && [ -n "$commit" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  environment="$kind"
+  if [ -n "${INPUT_PROJECT:-}" ]; then environment="$kind – ${INPUT_PROJECT}"; fi
+  record() {
+    local id
+    id="$(gh api --method POST "repos/$GITHUB_REPOSITORY/deployments" \
+      -f ref="$commit" -f environment="$environment" -f description="Deployed to Virga" \
+      -F auto_merge=false -F transient_environment="$([ "$production" = true ] && echo false || echo true)" \
+      -F production_environment="$production" -f 'required_contexts[]' --jq .id)"
+    gh api --method POST "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" \
+      -f state=success -f environment_url="$url" -F auto_inactive=true >/dev/null
+  }
+  record 2>/dev/null || echo "::notice::Deployed. To show it on GitHub as a deployment, give the job \"deployments: write\", or set github-deployment to false."
+fi
+
 # One comment per project on the pull request, updated on every push.
 if [ "${INPUT_COMMENT:-true}" = "true" ] && [ -n "${PR_NUMBER:-}" ]; then
   marker="<!-- virga-deployment:${INPUT_PROJECT:-default} -->"
-  commit="${VIRGA_GIT_SHA:-${GITHUB_SHA:-}}"
   body="$(printf '%s\n**Virga %s deployment is ready**\n\n%s\n\nCommit `%s`' "$marker" "$kind" "$url" "${commit:0:7}")"
   comments="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
   post() {

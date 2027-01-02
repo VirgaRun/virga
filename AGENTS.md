@@ -6,7 +6,7 @@ Guidance for AI agents and new contributors working in this repository.
 
 Virga is an open-source deployment platform (in the spirit of Vercel) that runs on Cloudflare. This is the **public** repository, licensed AGPL-3.0. A separate private repository, `virga-cloud`, holds only what the hosted service needs (billing, metering, abuse controls). The plan and roadmap are in `docs/plan.md`; read it before starting anything large.
 
-Current state: phase 1 of the plan. Static sites deploy end to end from the CLI. There is no build pipeline, Git integration or framework support yet.
+Current state: phase 2 of the plan. Static sites deploy end to end from the CLI and from GitHub Actions, with custom domains and `vercel.json` routing. There is no build pipeline on Virga's side, no server-side code and no framework adapter yet.
 
 ## Layout
 
