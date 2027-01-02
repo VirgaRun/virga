@@ -233,6 +233,13 @@ function SignIn({ meta, onSignedIn }: { meta: Meta | null; onSignedIn: () => voi
       <div className="signin">
         <Logo size={44} />
         <h1>Log in to Virga</h1>
+        {meta?.placeholderSecrets && (
+          <p className="error" role="alert">
+            This server is not set up yet: VIRGA_BOOTSTRAP_TOKEN or VIRGA_ENV_KEY still holds the example value from the
+            repository, which is public and is not accepted. Set each to a long random value of your own in the Worker's
+            settings, then reload.
+          </p>
+        )}
         {meta?.githubLogin && (
           <>
             <a className="button primary wide" href="/v1/auth/github">

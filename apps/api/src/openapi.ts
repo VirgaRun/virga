@@ -721,6 +721,11 @@ export const openapi = {
         properties: {
           deployDomain: { type: ["string", "null"] },
           githubLogin: { type: "boolean" },
+          envVars: { type: "boolean", description: "Whether environment variables can be stored." },
+          placeholderSecrets: {
+            type: "boolean",
+            description: "A secret still holds the repository's example value, which the server refuses to use.",
+          },
           githubApp: {
             type: ["object", "null"],
             properties: { slug: { type: "string" } },

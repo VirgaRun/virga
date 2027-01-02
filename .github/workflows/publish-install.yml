@@ -1,0 +1,63 @@
+name: Publish install bundle
+
+# Builds the self-contained install that "Deploy to Cloudflare" uses and puts
+# it on the `install` branch. Cloudflare's button copies one directory into a
+# new repository and builds it there, which a directory of this monorepo does
+# not survive; the branch holds the Worker already bundled instead.
+# See tooling/install-bundle.mjs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "apps/dashboard/**"
+      - "apps/platform/**"
+      - "apps/router/**"
+      - "packages/config/**"
+      - "packages/db/**"
+      - "tooling/install-bundle.mjs"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/publish-install.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-install
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish
+    # Never from a fork: the branch belongs to this repository.
+    if: github.repository == 'VirgaRun/virga'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # pushes the `install` branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node tooling/install-bundle.mjs "$RUNNER_TEMP/install"
+      - name: Push to the install branch
+        env:
+          SOURCE: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/install"
+          git init --quiet --initial-branch=install
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --message "Install bundle built from $SOURCE"
+          # One commit, replaced each time: the history is in the main branch.
+          git push --force --quiet "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" install
+        shell: bash

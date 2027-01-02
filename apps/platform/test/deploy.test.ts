@@ -901,6 +901,42 @@ describe("team isolation", () => {
   });
 });
 
+describe("example secrets from the repository", () => {
+  const EXAMPLE_TOKEN = "change-me-to-a-long-random-string";
+  const EXAMPLE_KEY = "dev-only-env-key-change-me-0123456789abcdef";
+  const withEnv = (overrides: Record<string, string>, url: string, init: RequestInit = {}) =>
+    worker.fetch(new Request(url, init), { ...env, ...overrides } as typeof env, ctx);
+  const bearer = (token: string) => ({ headers: { authorization: `Bearer ${token}` } });
+
+  it("are refused as the owner token on a real hostname, and accepted on the developer's machine", async () => {
+    const overrides = { VIRGA_BOOTSTRAP_TOKEN: EXAMPLE_TOKEN };
+    expect((await withEnv(overrides, `${CONTROL}/v1/me`, bearer(EXAMPLE_TOKEN))).status).toBe(401);
+    const local = { ...overrides, CONTROL_HOST: "localhost" };
+    expect((await withEnv(local, "http://localhost:8787/v1/me", bearer(EXAMPLE_TOKEN))).status).toBe(200);
+    // A value of the installer's own still works everywhere.
+    expect((await api("/v1/me")).status).toBe(200);
+  });
+
+  it("are refused as the key for environment variables, and the server says it is not set up", async () => {
+    const overrides = { VIRGA_ENV_KEY: EXAMPLE_KEY };
+    await deploySite("placeholder-env", "preview");
+    const put = await withEnv(overrides, `${CONTROL}/v1/projects/placeholder-env/env`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${BOOTSTRAP}`, "content-type": "application/json" },
+      body: JSON.stringify({ key: "A", value: "b" }),
+    });
+    expect(put.status).toBe(501);
+    const meta = (await (await withEnv(overrides, `${CONTROL}/v1/meta`)).json()) as Record<string, unknown>;
+    expect(meta).toMatchObject({ envVars: false, placeholderSecrets: true });
+    const fine = (await (await api("/v1/meta", { token: "" })).json()) as Record<string, unknown>;
+    expect(fine).toMatchObject({ envVars: true, placeholderSecrets: false });
+    const local = (await (
+      await withEnv({ ...overrides, CONTROL_HOST: "localhost" }, "http://localhost:8787/v1/meta")
+    ).json()) as Record<string, unknown>;
+    expect(local).toMatchObject({ envVars: true, placeholderSecrets: false });
+  });
+});
+
 describe("password protection", () => {
   const PASSWORD = "correct horse battery";
   const SITE = { "/index.html": "<h1>secret preview</h1>", "/app.js": "console.log('secret')" };

@@ -36,6 +36,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 export interface Meta {
   deployDomain: string | null;
   githubLogin: boolean;
+  /** A secret still holds the repository's example value, which the server refuses. */
+  placeholderSecrets?: boolean;
 }
 
 export interface Me {

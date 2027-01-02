@@ -10,6 +10,7 @@ import { envVars } from "@virga/db";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { ApiEnv, AppEnv } from "./env";
+import { usableSecret } from "./placeholders";
 import { HttpError, randomId } from "./util";
 
 // A project's environment variables. Values are secrets: they are encrypted
@@ -18,15 +19,16 @@ import { HttpError, randomId } from "./util";
 
 const MIN_KEY_LENGTH = 32;
 
-function encryptionConfigured(env: ApiEnv): boolean {
-  return (env.VIRGA_ENV_KEY?.length ?? 0) >= MIN_KEY_LENGTH;
+/** The key is set, long enough, and not a published example value (except on a developer's machine). */
+function encryptionConfigured(env: ApiEnv, requestUrl: string): boolean {
+  return (usableSecret(env.VIRGA_ENV_KEY, requestUrl)?.length ?? 0) >= MIN_KEY_LENGTH;
 }
 
-async function encryptionKey(env: ApiEnv): Promise<CryptoKey> {
-  if (!encryptionConfigured(env)) {
+async function encryptionKey(env: ApiEnv, requestUrl: string): Promise<CryptoKey> {
+  if (!encryptionConfigured(env, requestUrl)) {
     throw new HttpError(
       501,
-      "Environment variables are not set up on this server. Set the VIRGA_ENV_KEY secret to a long random value.",
+      "Environment variables are not set up on this server. Set the VIRGA_ENV_KEY secret to a long random value of your own; the example value from the repository is not accepted.",
     );
   }
   const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.VIRGA_ENV_KEY));
@@ -89,7 +91,7 @@ export function addEnvRoutes(routes: Hono<AppEnv>, findProject: FindProject): vo
       where: and(eq(envVars.projectId, project.id), inArray(envVars.target, targets)),
       orderBy: [envVars.key, envVars.target],
     });
-    const key = wantValues && rows.length > 0 ? await encryptionKey(c.env) : null;
+    const key = wantValues && rows.length > 0 ? await encryptionKey(c.env, c.req.url) : null;
     const env = [];
     for (const row of rows) {
       let value: string | undefined;
@@ -136,7 +138,7 @@ export function addEnvRoutes(routes: Hono<AppEnv>, findProject: FindProject): vo
       throw new HttpError(400, `A project may have at most ${MAX_ENV_VARS_PER_PROJECT} variables.`);
     }
 
-    const key = await encryptionKey(c.env);
+    const key = await encryptionKey(c.env, c.req.url);
     const now = Date.now();
     for (const target of targets) {
       const sealed = await encrypt(key, value, slot(project.id, name, target));
