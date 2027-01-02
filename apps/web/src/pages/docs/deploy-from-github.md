@@ -71,7 +71,7 @@ Leave out the build line for a site that needs no build, and `directory` if your
 | Input               | Meaning                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------- |
 | `api-url`           | Address of your Virga server. Required                                                |
-| `token`             | A Virga access token. Required                                                        |
+| `token`             | A Virga access token. Not needed when the repository is connected                     |
 | `project`           | Project name. Defaults to `name` in `virga.json`, then the directory name             |
 | `directory`         | Directory to deploy. Defaults to what `virga.json` or `vercel.json` say               |
 | `working-directory` | Where the project lives in the repository, for monorepos                              |
