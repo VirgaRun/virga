@@ -3,10 +3,12 @@ import {
   type CompiledSource,
   compileSource,
   fillDestination,
+  isExternalDestination,
   matchRule,
   matchSource,
   parseRouting,
   type RuleRequest,
+  splitExternalDestination,
 } from "./routing";
 
 const compile = (source: string) => {
@@ -97,13 +99,35 @@ describe("parseRouting", () => {
     expect(parsed.routing?.trailingSlash).toBe(false);
   });
 
-  it("skips what it cannot honour, with a warning", () => {
+  it("keeps a rewrite to another site, and separates the site from the rest", () => {
     const parsed = parseRouting({
-      rewrites: [{ source: "/api/(.*)", destination: "https://api.example.com/$1" }],
+      rewrites: [{ source: "/api/(.*)", destination: "https://api.example.com:8443/v1/$1?key=a" }],
     });
     if ("error" in parsed) throw new Error(parsed.error);
-    expect(parsed.routing).toBeNull();
-    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings).toEqual([]);
+    const to = parsed.routing?.rewrites[0]?.to ?? "";
+    expect(isExternalDestination(to)).toBe(true);
+    expect(isExternalDestination("/index.html")).toBe(false);
+    expect(splitExternalDestination(to)).toEqual({ origin: "https://api.example.com:8443", rest: "/v1/$1?key=a" });
+    expect(splitExternalDestination("https://api.example.com")).toEqual({
+      origin: "https://api.example.com",
+      rest: "",
+    });
+  });
+
+  it("rejects a rewrite whose site a visitor could choose or that is not a public name", () => {
+    for (const destination of [
+      "https://:host/x",
+      "https://$1.example.com/x",
+      "https://api.example.com:port/x",
+      "https://user@api.example.com/x",
+      "https://10.0.0.1/x",
+      "https://localhost:3000/x",
+      "https://service.internal/x",
+    ]) {
+      const parsed = parseRouting({ rewrites: [{ source: "/p/:host/(.*)", destination }] });
+      expect("error" in parsed, destination).toBe(true);
+    }
   });
 
   it("compiles has and missing conditions", () => {

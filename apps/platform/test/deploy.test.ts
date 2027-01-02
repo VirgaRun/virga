@@ -265,18 +265,6 @@ describe("routing rules from vercel.json", () => {
     const seen: { url: string; method: string; headers: Headers; body: string }[] = [];
     let answer: () => Response | Promise<Response> = () => new Response("ok");
 
-    beforeAll(() => {
-      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = new Request(input, init);
-        seen.push({
-          url: request.url,
-          method: request.method,
-          headers: request.headers,
-          body: request.body ? await request.text() : "",
-        });
-        return answer();
-      });
-    });
     afterAll(() => vi.unstubAllGlobals());
 
     const SITE = { ...PAGES, "/api/static.json": '{"from":"file"}' };
@@ -291,6 +279,16 @@ describe("routing rules from vercel.json", () => {
     let site: Awaited<ReturnType<typeof deployWith>>;
     let base = "";
     beforeAll(async () => {
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        seen.push({
+          url: request.url,
+          method: request.method,
+          headers: request.headers,
+          body: request.body ? await request.text() : "",
+        });
+        return answer();
+      });
       site = await deployWith("rules-proxy", rules, SITE);
       expect(site.warnings).toEqual([]);
       const list = (await (await api("/v1/projects/rules-proxy")).json()) as { deployments: { url: string }[] };
