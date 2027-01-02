@@ -1,0 +1,49 @@
+name: Deploy website
+
+# Deploys apps/web to virga.run with Virga itself. There is no stored token:
+# this repository is connected to the project, and the job proves its identity
+# to the server (see docs/architecture/decisions/0010-github-actions-identity.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "action/**"
+      - ".github/workflows/deploy-website.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-website
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy
+    # Never from a fork: it would have no identity the server accepts.
+    if: github.repository == 'VirgaRun/virga'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # prove which repository this is
+      deployments: write # show the deployment on GitHub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @virga/web build
+      - uses: ./action
+        with:
+          api-url: https://app.virga.run
+          project: virga-site
+          working-directory: apps/web
+          production: "true"
