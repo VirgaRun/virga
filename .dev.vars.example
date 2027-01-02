@@ -1,0 +1,6 @@
+# The domain your deployments are served under, for example apps.example.com.
+DEPLOY_DOMAIN=
+# Your owner password for the first login: a long random string of your own (16+ characters).
+VIRGA_BOOTSTRAP_TOKEN=
+# Encrypts environment variables: another long random string (32+ characters). Keep a copy.
+VIRGA_ENV_KEY=

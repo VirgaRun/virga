@@ -1,0 +1,15 @@
+{
+  "name": "virga",
+  "private": true,
+  "description": "A ready-to-deploy build of Virga, the open-source deployment platform for Cloudflare.",
+  "license": "AGPL-3.0-only",
+  "virga": {
+    "commit": "38858f28fb8265521a1a60f2e229da88f0096bf2"
+  },
+  "scripts": {
+    "deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}
