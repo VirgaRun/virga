@@ -6,6 +6,7 @@ import { slugifyProjectName, validateProjectName } from "@virga/config";
 import { Client, type DeploymentInfo } from "./client";
 import { CliError, clearCredentials, loadCredentials, normalizeApiUrl, saveCredentials } from "./credentials";
 import { collectFiles } from "./files";
+import { gitMetaFromEnv } from "./git";
 import { deploymentIdFrom } from "./ids";
 import { resolveProject } from "./project";
 
@@ -202,6 +203,7 @@ async function deploy(dirArg: string | undefined, projectArg: string | undefined
     project,
     target: prod ? "production" : "preview",
     files: files.map(({ path, sha256, size }) => ({ path, sha256, size })),
+    git: gitMetaFromEnv(process.env),
   });
 
   const byHash = new Map(files.map((f) => [f.sha256, f]));

@@ -19,7 +19,8 @@
     "check": "pnpm lint && pnpm licenses:check && pnpm typecheck && pnpm test && pnpm build",
     "licenses:check": "node tooling/licenses.mjs",
     "licenses:write": "node tooling/licenses.mjs --write",
-    "github-app:setup": "node tooling/github-app-setup.mjs"
+    "github-app:setup": "node tooling/github-app-setup.mjs",
+    "action:build": "pnpm --filter virga build && node -e \"require('fs').copyFileSync('packages/cli/dist/virga.js','action/dist/virga.js')\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

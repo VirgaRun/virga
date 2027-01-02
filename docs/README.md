@@ -8,6 +8,7 @@ User-facing documentation is part of the website, so that it is published with i
 - [Self-hosting](../apps/web/src/pages/docs/self-hosting.md)
 - [Set up with an AI agent](../apps/web/src/pages/docs/agent-setup.md)
 - [CLI](../apps/web/src/pages/docs/cli.md)
+- [Deploy from GitHub](../apps/web/src/pages/docs/deploy-from-github.md)
 - [Migrate from Vercel](../apps/web/src/pages/docs/migrate-from-vercel.md)
 - [HTTP API](../apps/web/src/pages/docs/api.md)
 

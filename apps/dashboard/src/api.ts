@@ -64,6 +64,7 @@ export interface Deployment {
   totalSize: number;
   createdAt: number;
   readyAt: number | null;
+  git: { repo: string; sha: string; ref: string } | null;
 }
 
 export interface TokenInfo {

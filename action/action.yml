@@ -1,0 +1,67 @@
+name: Deploy to Virga
+description: Deploy a directory of built files to a Virga server, and comment the preview address on pull requests.
+author: Virga
+branding:
+  icon: upload-cloud
+  color: blue
+
+inputs:
+  api-url:
+    description: Address of your Virga server, for example https://virga.example.com
+    required: true
+  token:
+    description: A Virga access token. Store it as a repository secret.
+    required: true
+  project:
+    description: Project name. Defaults to "name" in virga.json, then to the directory name.
+    required: false
+    default: ""
+  directory:
+    description: Directory to deploy. Defaults to what virga.json or vercel.json say, then to the working directory.
+    required: false
+    default: ""
+  working-directory:
+    description: Where the project lives in the repository.
+    required: false
+    default: "."
+  production:
+    description: '"true", "false", or "auto": production for pushes to the default branch, preview otherwise.'
+    required: false
+    default: auto
+  comment:
+    description: Comment the deployment address on the pull request, updating the same comment each time.
+    required: false
+    default: "true"
+  github-token:
+    description: 'Token used for the comment. Needs "pull-requests: write".'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  url:
+    description: The address of the deployment (the production address for a production deploy).
+    value: ${{ steps.deploy.outputs.url }}
+  production:
+    description: '"true" if this was a production deploy.'
+    value: ${{ steps.deploy.outputs.production }}
+
+runs:
+  using: composite
+  steps:
+    - id: deploy
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      # Inputs reach the script only as environment variables, never as text
+      # pasted into it, so a branch name or input cannot inject a command.
+      env:
+        VIRGA_API_URL: ${{ inputs.api-url }}
+        VIRGA_TOKEN: ${{ inputs.token }}
+        VIRGA_GIT_SHA: ${{ github.event.pull_request.head.sha }}
+        INPUT_PROJECT: ${{ inputs.project }}
+        INPUT_DIRECTORY: ${{ inputs.directory }}
+        INPUT_PRODUCTION: ${{ inputs.production }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: bash "$GITHUB_ACTION_PATH/deploy.sh"
