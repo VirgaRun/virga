@@ -88,6 +88,6 @@ These are security and correctness invariants. Changing one needs a deliberate d
 
 ## Verified on live Cloudflare, and not
 
-Run on a real account: `wrangler deploy` creating the D1 database, KV namespace and R2 bucket; remote migrations; secrets; a custom domain for the dashboard; `pnpm github-app:setup`; signing in with GitHub, with the first user becoming owner; the GitHub Action deploying on push and commenting on a pull request; a deployed site served on a custom domain with redirects, rewrites, headers and `cleanUrls` from a `vercel.json`.
+Run on a real account: `wrangler deploy` creating the D1 database, KV namespace and R2 bucket; remote migrations; secrets; custom domains for the dashboard and for a project (including an apex); a wildcard DNS record and Worker route, with preview and production addresses opened through it; `pnpm github-app:setup`; signing in with GitHub, with the first user becoming owner; the GitHub Action deploying on push and commenting on a pull request; redirects, rewrites, headers and `cleanUrls` from a `vercel.json`; moving an install to a different deploy domain and control host.
 
-Not yet exercised: the wildcard route for deployment hostnames (so no preview address has been opened on a real domain; only individually attached production hostnames), a real webhook delivery from GitHub, and the "Deploy to Cloudflare" button. Treat the first use of each as a test and update `apps/web/src/pages/docs/self-hosting.md` with what you learn.
+Not yet exercised: a real webhook delivery from GitHub, and the "Deploy to Cloudflare" button. Treat the first use of each as a test and update `apps/web/src/pages/docs/self-hosting.md` with what you learn.

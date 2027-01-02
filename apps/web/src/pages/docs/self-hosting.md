@@ -5,7 +5,7 @@ title: Self-hosting
 description: Install Virga into your own Cloudflare account, or run it on your laptop.
 ---
 
-> Virga is an early preview. Deploying the Worker, its storage, a dashboard hostname, the GitHub App setup, signing in with GitHub, deploying from GitHub Actions and serving a site on its own hostname have been run on a live Cloudflare account. The wildcard route in step 3 has not yet, so check it carefully and please report anything that differs.
+> Virga is an early preview. Every step on this page has been run on a live Cloudflare account except the "Deploy to Cloudflare" button. Please report anything that differs.
 
 ## Try it on your laptop
 
@@ -61,7 +61,11 @@ Cloudflare creates the DNS record and the certificate. A later plain `wrangler d
 **Your sites.** Every deployment gets its own hostname under the deploy domain, so the whole domain has to reach Virga. In the Cloudflare dashboard, for the zone of your deploy domain:
 
 1. Add a proxied wildcard DNS record: type `AAAA`, name `*`, content `100::`.
-2. Add a Worker route `*.example.com/*` pointing at the `virga` Worker.
+2. Add a Worker route `*.example.com/*` pointing at the `virga` Worker. From the command line, that is one more flag on the deploy:
+
+   ```sh
+   pnpm exec wrangler deploy --domain virga.example.com --route "*.example.com/*"
+   ```
 
 That route takes over every proxied subdomain of the zone that has no more specific route of its own. Use a domain that exists only for deployments, or check what else is on the zone first.
 
@@ -110,6 +114,10 @@ Leave out `--org` to create it under your personal account. A page opens in your
 Then sign in to your dashboard straight away. **The first person to sign in with GitHub becomes the owner**, and after that sign-ups are closed unless you set `ALLOW_SIGNUPS`.
 
 The app asks for read access to code, and write access to pull requests, deployments and commit statuses. Today Virga uses it for sign-in and accepts its webhooks; deploying on push is on the [roadmap](/docs/roadmap/).
+
+## Moving to another domain
+
+Change the `DEPLOY_DOMAIN` and `CONTROL_HOST` secrets, route the new names as in step 3, and add the new callback and webhook addresses to your GitHub App. Then promote each project's production deployment once (`virga promote <id>`), which writes its address under the new domain. Deployments made before the move keep their old addresses.
 
 ## Updating
 
