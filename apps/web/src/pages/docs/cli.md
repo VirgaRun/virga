@@ -110,6 +110,25 @@ virga rollback --project my-site
 
 A rollback is a promotion of an earlier deployment. Nothing is rebuilt or re-uploaded; only the production hostname changes. Visitors see the change within about a minute.
 
+## Environment variables
+
+Settings and secrets your build needs, kept on the server and encrypted there. The commands match `vercel env`.
+
+```sh
+echo "https://api.example.com" | virga env add API_URL production
+virga env add API_KEY                 # asks for the value; applies to every environment
+virga env ls
+virga env rm API_KEY preview
+virga env pull                        # writes the development values to .env.local
+virga env pull .env.production.local --environment production
+```
+
+There are three environments, as on Vercel: `production`, `preview` and `development`. A name can have a different value in each.
+
+`virga env pull` writes a file in the `.env` format that Next.js, Vite, Astro and Node's `--env-file` read. Keep it out of Git. It replaces a file it wrote before, and asks for `--yes` before replacing one it did not write. A value containing `$` is written as it is; tools that expand `$NAME` inside `.env` files (Next.js and Vite do) will expand it, so escape it as `\$` in the value if you need a literal dollar sign there.
+
+The server needs a `VIRGA_ENV_KEY` secret for this; see [Self-hosting](/docs/self-hosting/).
+
 ## Connect a GitHub repository
 
 ```sh

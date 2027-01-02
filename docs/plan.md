@@ -41,7 +41,7 @@
 
 A project on Vercel should move to Virga without being rewritten. This is a requirement on every phase, not a phase of its own. The public state of it is the "Migrate from Vercel" docs page, which changes in the same pull request as the feature.
 
-- CLI: the same command names and flags as `vercel` wherever Virga has the feature (`virga`, `--prod`, `ls`, `promote`, `rollback`, `env`, `domains`, `logs`, `dev`, `build`, `pull`, `link`). Done for deploy, list, promote, rollback.
+- CLI: the same command names and flags as `vercel` wherever Virga has the feature (`virga`, `--prod`, `ls`, `promote`, `rollback`, `env`, `domains`, `logs`, `dev`, `build`, `pull`, `link`). Done for deploy, list, promote, rollback, remove, `project`, `domains`, `env` and `git connect`.
 - Configuration: `vercel.json` is read as it is. `outputDirectory`, `redirects`, `rewrites`, `headers`, `cleanUrls` and `trailingSlash` are applied. `has` and `missing` conditions are applied too. Still to do: rewrites to another site, and checking each rule type against Vercel's documented examples. A setting that is not applied is always reported, never ignored.
 - Build Output API: `.vercel/output` is the build contract. Static files are read today; functions and `config.json` routes arrive with server-side code. Framework builds produce this format, so anything that builds for Vercel deploys to Virga.
 - Environment: the `VERCEL_*` system variables are set under the same names next to `VIRGA_*` ones, and `.env` handling matches.
@@ -99,16 +99,20 @@ Website and cloud
 
 - Create both repos locally, scaffold the monorepo, and get a static site deploying end to end through the CLI before anything else.
 
-## Status (updated 2027-01-01)
+## Status (updated 2027-01-02)
 
 - Phase 1 is built and tested locally: the monorepo, D1 schema, API with auth and tokens, router, dashboard, CLI, website and docs.
 - A static site deploys end to end through `virga deploy`; the website in `apps/web` is deployed that way.
 - Added `apps/platform`: one Worker combining dashboard, API and router, so a self-hosted install is a single deploy. The cloud can still split them later.
 - Static deployments are served from R2 through the router rather than as one Worker per deployment. Per-deployment Workers arrive with builds and server code in phases 2 and 3.
 - Not created yet: `apps/builder`, `packages/adapters` (phases 2 and 3).
-- A first install on a live Cloudflare account works: Worker, storage, migrations, secrets and a dashboard hostname. Not yet exercised: the wildcard route for deployment hostnames, and the "Deploy to Cloudflare" button.
-- Deploy from GitHub: an Action in `action/` deploys on push and comments the preview address on pull requests; deployments record repository, branch and commit. Builds run in the user's GitHub Actions. Still to do: connecting a repository from the dashboard, commit statuses, builds on Cloudflare.
+- A first install on a live Cloudflare account works: Worker, storage, migrations, secrets and a dashboard hostname. The wildcard route for deployment hostnames works. Not yet exercised: the "Deploy to Cloudflare" button.
+- Deploy from GitHub: an Action in `action/` deploys on push and comments the preview address on pull requests; deployments record repository, branch and commit. Builds run in the user's GitHub Actions. A repository can be connected to a project (dashboard or `virga git connect`), after which its workflows deploy with no stored token, optionally with production limited to one branch; the Action records GitHub deployments. Still to do: adding the workflow file for the user, builds on Cloudflare.
 - GitHub App: a setup command creates it from a manifest; the webhook endpoint verifies signatures. Acting on push and pull request events is the next piece of phase 2.
 - Done early from phase 2: promote and rollback.
+- Environment variables: stored encrypted per project and environment, managed with `virga env` and the dashboard, fetched into a build with `virga env pull`. Injecting them into builds and functions waits for those.
+- Done early from phase 4: custom domains (without ownership verification), and `vercel.json` redirects, rewrites and headers.
+- Stored files that no deployment uses are collected by an hourly run (decision record 0011).
+- The live install at `virga.run` serves the website, which deploys itself from this repository on every merge.
 - Domain: the website is `virga.run`. For Virga Cloud, customer deployments should live on a separate registrable domain from the dashboard (and that domain should be submitted to the Public Suffix List), so that customer sites cannot set or read cookies for the dashboard or for each other.
 - Contributions are accepted under the DCO; see decision record 0006 for what that means for the private cloud code.

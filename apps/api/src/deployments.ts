@@ -27,6 +27,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { countDeployment, deleteDeploymentRow, findMissing, pendingManifestKey, storeBlob, touchUnused } from "./blobs";
 import type { AppEnv } from "./env";
+import { addEnvRoutes } from "./envvars";
 import { chunk, HttpError, randomId, sha256Hex } from "./util";
 
 type Deployment = typeof deployments.$inferSelect;
@@ -526,6 +527,8 @@ deploymentRoutes.post("/:id/promote", async (c) => {
     deployment: present(c, deployment, { name: project.name, productionDeploymentId: deployment.id }),
   });
 });
+
+addEnvRoutes(projectRoutes, findProject);
 
 export const blobRoutes = new Hono<AppEnv>();
 

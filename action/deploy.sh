@@ -26,6 +26,23 @@ case "${INPUT_PRODUCTION:-auto}" in
     ;;
 esac
 
+# "env-pull": write the project's variables to a file for the build, and stop.
+if [ "${INPUT_COMMAND:-deploy}" = "env-pull" ]; then
+  environment="${INPUT_ENVIRONMENT:-auto}"
+  if [ "$environment" = "auto" ]; then
+    environment=preview
+    if [ "$production" = true ]; then environment=production; fi
+  fi
+  args=(env pull "${INPUT_ENV_FILE:-.env.local}" --environment "$environment" --yes)
+  if [ -n "${INPUT_PROJECT:-}" ]; then args+=(--project "$INPUT_PROJECT"); fi
+  node "$here/dist/virga.js" "${args[@]}"
+  exit 0
+fi
+if [ "${INPUT_COMMAND:-deploy}" != "deploy" ]; then
+  echo "::error::command must be \"deploy\" or \"env-pull\"."
+  exit 1
+fi
+
 args=(deploy)
 if [ -n "${INPUT_DIRECTORY:-}" ]; then args+=("$INPUT_DIRECTORY"); fi
 if [ -n "${INPUT_PROJECT:-}" ]; then args+=(--project "$INPUT_PROJECT"); fi

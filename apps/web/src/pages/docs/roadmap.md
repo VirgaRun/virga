@@ -19,7 +19,7 @@ The goal is the everyday Vercel workflow as open-source software on Cloudflare. 
 
 - GitHub App: a preview deployment for every pull request, production on merge
 - Builds on GitHub Actions first, then Cloudflare Containers
-- Environment variables, build and runtime logs
+- Environment variables inside builds and functions (storing and fetching them works today), build and runtime logs
 
 ## 3. Frameworks
 

@@ -584,6 +584,7 @@ function ProjectSettings() {
           }
         </Loaded>
       </section>
+      <EnvVars base={base} />
       <section className="card settings">
         <h2>GitHub Repositories</h2>
         <p className="muted">
@@ -653,6 +654,124 @@ function ProjectSettings() {
         </button>
       </section>
     </>
+  );
+}
+
+const ENV_TARGETS = ["production", "preview", "development"] as const;
+
+function EnvVars({ base }: { base: string }) {
+  const [load, reload] = useApi<{ env: { key: string; target: string; updatedAt: number }[] }>(`${base}/env`);
+  const [key, setKey] = useState("");
+  const [value, setValue] = useState("");
+  const [targets, setTargets] = useState<string[]>([...ENV_TARGETS]);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(action: () => Promise<unknown>, after: () => void) {
+    setError(null);
+    try {
+      await action();
+      after();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  function save(e: FormEvent) {
+    e.preventDefault();
+    run(
+      () => api(`${base}/env`, { method: "PUT", body: { key: key.trim(), value, targets } }),
+      () => {
+        setKey("");
+        setValue("");
+        reload();
+      },
+    );
+  }
+
+  function remove(name: string) {
+    if (!confirm(`Remove ${name} from every environment?`)) return;
+    run(() => api(`${base}/env/${encodeURIComponent(name)}`, { method: "DELETE" }), reload);
+  }
+
+  function toggle(target: string) {
+    setTargets((now) => (now.includes(target) ? now.filter((t) => t !== target) : [...now, target]));
+  }
+
+  return (
+    <section className="card settings">
+      <h2>Environment Variables</h2>
+      <p className="muted">
+        Settings and secrets for your build. Values are stored encrypted and are not shown again here; fetch them with{" "}
+        <code>virga env pull</code>. Saving a name that exists replaces its value.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <form className="stack" onSubmit={save}>
+        <input
+          aria-label="Name"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder="NAME"
+          pattern="[A-Za-z_][A-Za-z0-9_]*"
+          title="Letters, digits and underscores; not starting with a digit"
+          maxLength={256}
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+        <textarea
+          aria-label="Value"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="Value"
+          rows={2}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <div className="checks">
+          {ENV_TARGETS.map((target) => (
+            <label key={target}>
+              <input type="checkbox" checked={targets.includes(target)} onChange={() => toggle(target)} /> {target}
+            </label>
+          ))}
+          <button className="button primary" type="submit" disabled={targets.length === 0}>
+            Save
+          </button>
+        </div>
+      </form>
+      <Loaded load={load}>
+        {({ env }) => {
+          const byKey = new Map<string, { targets: string[]; updatedAt: number }>();
+          for (const row of env) {
+            const entry = byKey.get(row.key) ?? { targets: [], updatedAt: 0 };
+            entry.targets.push(row.target);
+            entry.updatedAt = Math.max(entry.updatedAt, row.updatedAt);
+            byKey.set(row.key, entry);
+          }
+          return byKey.size === 0 ? (
+            <p className="muted">No environment variables yet.</p>
+          ) : (
+            <ul className="rows">
+              {[...byKey].map(([name, entry]) => (
+                <li key={name} className="row">
+                  <div className="row-main">
+                    <code className="strong">{name}</code>
+                    <span className="muted small">
+                      {ENV_TARGETS.filter((t) => entry.targets.includes(t)).join(", ")} · Updated {ago(entry.updatedAt)}
+                    </span>
+                  </div>
+                  <div className="row-meta" />
+                  <div className="row-actions">
+                    <button type="button" className="button small danger" onClick={() => remove(name)}>
+                      Remove
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          );
+        }}
+      </Loaded>
+    </section>
   );
 }
 

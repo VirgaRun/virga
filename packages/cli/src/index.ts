@@ -1,8 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { slugifyProjectName, validateProjectName } from "@virga/config";
+import { ENV_TARGETS, isEnvTarget, slugifyProjectName, validateEnvKey, validateProjectName } from "@virga/config";
 import { ApiError, Client, type DeploymentInfo } from "./client";
 import {
   actionsCredentials,
@@ -12,6 +12,7 @@ import {
   normalizeApiUrl,
   saveCredentials,
 } from "./credentials";
+import { DOTENV_HEADER, formatDotenv } from "./dotenv";
 import { collectFiles } from "./files";
 import { gitMetaFromEnv } from "./git";
 import { deploymentIdFrom } from "./ids";
@@ -37,6 +38,14 @@ Usage
   virga git disconnect <owner/repo> [--project <name>]
   virga rollback [deployment]                 Go back to the previous production
                                               deployment, or to the one given
+  virga env ls [environment]                  List a project's environment variables
+  virga env add <NAME> [environment]          Set a variable; the value is read from standard
+                                              input, or asked for. Without an environment it
+                                              applies to production, preview and development
+  virga env rm <NAME> [environment] [--yes]   Remove a variable
+  virga env pull [file] [--environment <environment>]
+                                              Write the variables to a file (default .env.local,
+                                              default environment development)
   virga domains ls [--project <name>]         List a project's custom domains
   virga domains add <domain> [project]        Serve production on a domain of your own
   virga domains rm <domain> [--project <name>]
@@ -77,6 +86,9 @@ async function main(): Promise<void> {
       project: { type: "string" },
       prod: { type: "boolean" },
       "production-branch": { type: "string" },
+      environment: { type: "string" },
+      // Accepted for compatibility with `vercel env add --force`; setting always replaces.
+      force: { type: "boolean" },
     },
   });
   const [command, ...rest] = positionals;
@@ -117,6 +129,8 @@ async function main(): Promise<void> {
     case "domains":
     case "domain":
       return domains(rest, values.project);
+    case "env":
+      return env(rest, { project: values.project, environment: values.environment, yes: values.yes ?? false });
     case "rm":
     case "remove":
       return removeDeployment(rest[0], values.yes ?? false);
@@ -253,6 +267,101 @@ async function git(args: string[], projectArg: string | undefined, productionBra
   if (productionBranch)
     log(`Only the "${productionBranch}" branch can deploy to production; other branches get previews.`);
   log("The job needs `permissions: id-token: write`. See https://virga.run/docs/deploy-from-github/");
+}
+
+function envTarget(value: string | undefined, what: string) {
+  if (value === undefined) return undefined;
+  if (!isEnvTarget(value)) throw new CliError(`${what} must be one of: ${ENV_TARGETS.join(", ")}.`);
+  return value;
+}
+
+async function readStandardInput(): Promise<string> {
+  let data = "";
+  for await (const piece of process.stdin) data += piece;
+  // `echo value | virga env add NAME` should not store the line break echo adds.
+  return data.replace(/\r?\n$/, "");
+}
+
+async function env(
+  args: string[],
+  opts: { project: string | undefined; environment: string | undefined; yes: boolean },
+): Promise<void> {
+  const [action = "ls", first, second] = args;
+  const project = opts.project ?? (await resolveProject(".")).name ?? slugifyProjectName(basename(process.cwd()));
+  const base = `/v1/projects/${encodeURIComponent(project)}/env`;
+  // In GitHub Actions a connected repository needs no stored token.
+  const client = new Client((await actionsCredentials(project)) ?? (await loadCredentials()));
+  type Row = { key: string; target: string; value?: string };
+
+  if (action === "ls" || action === "list") {
+    const target = envTarget(first ?? opts.environment, "The environment");
+    const { env: rows } = await client.request<{ env: Row[] }>("GET", base + (target ? `?target=${target}` : ""));
+    if (rows.length === 0)
+      return log(`Project "${project}" has no environment variables${target ? ` for ${target}` : ""}.`);
+    const byKey = new Map<string, string[]>();
+    for (const row of rows) byKey.set(row.key, [...(byKey.get(row.key) ?? []), row.target]);
+    const width = Math.max(...[...byKey.keys()].map((key) => key.length));
+    for (const [key, targets] of byKey) process.stdout.write(`${key.padEnd(width)}  ${targets.join(", ")}\n`);
+    return;
+  }
+
+  if (action === "pull") {
+    const file = first ?? ".env.local";
+    const target = envTarget(opts.environment, "--environment") ?? "development";
+    const existing = await readFile(file, "utf8").catch(() => null);
+    if (existing !== null && !existing.startsWith(DOTENV_HEADER) && !opts.yes) {
+      throw new CliError(`${file} exists and was not written by this command. Pass --yes to replace it.`);
+    }
+    const { env: rows } = await client.request<{ env: Row[] }>("GET", `${base}?values=true&target=${target}`);
+    const { text, skipped } = formatDotenv(rows.map((row) => ({ key: row.key, value: row.value ?? "" })));
+    await writeFile(file, text, { mode: 0o600 });
+    if (process.env.GITHUB_ACTIONS === "true") {
+      // Keep the values out of the workflow's log if a later step prints them.
+      for (const row of rows) {
+        for (const line of (row.value ?? "").split(/\r?\n/)) {
+          if (line.length >= 8) process.stdout.write(`::add-mask::${line}\n`);
+        }
+      }
+    }
+    for (const key of skipped) log(`Note: ${key} was left out: its value cannot be written to a .env file unchanged.`);
+    log(
+      `Wrote ${rows.length - skipped.length} ${target} variable${rows.length - skipped.length === 1 ? "" : "s"} to ${file}.`,
+    );
+    return;
+  }
+
+  if (!first) throw new CliError(`Give the variable's name: virga env ${action} NAME`);
+  const keyError = validateEnvKey(first);
+  if (keyError) throw new CliError(keyError);
+  const target = envTarget(second ?? opts.environment, "The environment");
+
+  if (action === "add" || action === "set") {
+    let value: string;
+    if (process.stdin.isTTY) {
+      const prompt = createInterface({ input: process.stdin, output: process.stderr });
+      value = await prompt.question(`Value of ${first}: `);
+      prompt.close();
+    } else {
+      value = await readStandardInput();
+    }
+    const { targets } = await client.request<{ targets: string[] }>("PUT", base, {
+      key: first,
+      value,
+      ...(target ? { targets: [target] } : {}),
+    });
+    log(`Set ${first} for ${targets.join(", ")} in project "${project}".`);
+    return;
+  }
+  if (action === "rm" || action === "remove") {
+    await confirmRemoval(
+      `Remove ${first}${target ? ` (${target})` : " from every environment"} in project "${project}"?`,
+      opts.yes,
+    );
+    await client.request("DELETE", `${base}/${encodeURIComponent(first)}${target ? `?target=${target}` : ""}`);
+    log(`Removed ${first}${target ? ` (${target})` : ""} from project "${project}".`);
+    return;
+  }
+  throw new CliError("Use `virga env ls`, `virga env add NAME`, `virga env rm NAME` or `virga env pull`.");
 }
 
 async function domains(args: string[], projectArg: string | undefined): Promise<void> {

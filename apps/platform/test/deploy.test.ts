@@ -74,6 +74,7 @@ beforeAll(async () => {
     DEPLOY_DOMAIN: DOMAIN,
     CONTROL_HOST: new URL(CONTROL).hostname,
     VIRGA_BOOTSTRAP_TOKEN: BOOTSTRAP,
+    VIRGA_ENV_KEY: "test-env-key-0123456789-0123456789-xyz",
     ASSETS: { fetch: async () => new Response("dashboard") } as unknown as Fetcher,
   };
   const dir = join(__dirname, "../../../packages/db/migrations");
@@ -739,6 +740,148 @@ describe("team isolation", () => {
     expect(missing).toHaveLength(files.length);
     const finalize = await api(`/v1/deployments/${deployment.id}/finalize`, { method: "POST", token: otherToken });
     expect(finalize.status).toBe(409);
+  });
+});
+
+describe("environment variables", () => {
+  const base = "/v1/projects/env-site/env";
+  const put = (body: unknown, token?: string) =>
+    api(base, { method: "PUT", body: JSON.stringify(body), headers: { "content-type": "application/json" }, token });
+  const list = async (query = "", token?: string) => {
+    const res = await api(base + query, { token });
+    return {
+      status: res.status,
+      body: (await res.json()) as { env: { key: string; target: string; value?: string }[] },
+    };
+  };
+
+  beforeAll(async () => {
+    expect((await api("/v1/projects", json({ name: "env-site" }))).status).toBe(201);
+  });
+
+  it("stores values encrypted and gives them back only when asked", async () => {
+    const secret = 's3cret value with spaces, "quotes" and a\nnew line';
+    expect((await put({ key: "API_KEY", value: secret })).status).toBe(200);
+    expect((await put({ key: "SITE_URL", value: "https://example.com", targets: ["production"] })).status).toBe(200);
+    expect(
+      (await put({ key: "SITE_URL", value: "http://localhost:3000", targets: ["development", "preview"] })).status,
+    ).toBe(200);
+
+    const plain = await list();
+    expect(plain.body.env.map((v) => `${v.key}:${v.target}`)).toEqual([
+      "API_KEY:development",
+      "API_KEY:preview",
+      "API_KEY:production",
+      "SITE_URL:development",
+      "SITE_URL:preview",
+      "SITE_URL:production",
+    ]);
+    expect(plain.body.env.every((v) => v.value === undefined)).toBe(true);
+
+    const full = await api(`${base}?values=true&target=production`);
+    expect(full.headers.get("cache-control")).toBe("no-store");
+    expect(((await full.json()) as { env: unknown[] }).env).toEqual([
+      expect.objectContaining({ key: "API_KEY", target: "production", value: secret }),
+      expect.objectContaining({ key: "SITE_URL", target: "production", value: "https://example.com" }),
+    ]);
+
+    // Nothing readable in the database, and the same value is sealed differently each time.
+    const rows = (await env.DB.prepare("SELECT value FROM env_vars WHERE key = 'API_KEY'").all<{ value: string }>())
+      .results;
+    expect(rows).toHaveLength(3);
+    expect(new Set(rows.map((r) => r.value)).size).toBe(3);
+    expect(rows.every((r) => r.value.startsWith("v1:") && !r.value.includes("s3cret"))).toBe(true);
+  });
+
+  it("replaces a value, handles a large one, and removes by target or altogether", async () => {
+    expect((await put({ key: "API_KEY", value: "rotated", targets: ["preview"] })).status).toBe(200);
+    const big = "x".repeat(64 * 1024);
+    expect((await put({ key: "BIG", value: big, targets: ["development"] })).status).toBe(200);
+    const dev = await list("?values=true&target=development");
+    expect(dev.body.env.find((v) => v.key === "BIG")?.value).toBe(big);
+    const preview = await list("?values=true&target=preview");
+    expect(preview.body.env.find((v) => v.key === "API_KEY")?.value).toBe("rotated");
+
+    expect((await api(`${base}/BIG`, { method: "DELETE" })).status).toBe(200);
+    expect((await api(`${base}/BIG`, { method: "DELETE" })).status).toBe(404);
+    expect((await api(`${base}/API_KEY?target=development`, { method: "DELETE" })).status).toBe(200);
+    expect((await list()).body.env.filter((v) => v.key === "API_KEY").map((v) => v.target)).toEqual([
+      "preview",
+      "production",
+    ]);
+  });
+
+  it("refuses bad names, values and targets", async () => {
+    expect((await put({ key: "1BAD", value: "x" })).status).toBe(400);
+    expect((await put({ key: "HAS-DASH", value: "x" })).status).toBe(400);
+    expect((await put({ key: "OK", value: 5 })).status).toBe(400);
+    expect((await put({ key: "OK", value: "x".repeat(64 * 1024 + 1) })).status).toBe(400);
+    expect((await put({ key: "OK", value: "x", targets: ["staging"] })).status).toBe(400);
+    expect((await put({ key: "OK", value: "x", targets: [] })).status).toBe(400);
+    expect((await list("?target=staging")).status).toBe(400);
+    expect((await api("/v1/projects/no-such-project/env")).status).toBe(404);
+  });
+
+  it("does not read a value that was moved to another slot in the database", async () => {
+    expect((await put({ key: "MOVED_FROM", value: "original", targets: ["production"] })).status).toBe(200);
+    expect((await put({ key: "MOVED_TO", value: "other", targets: ["production"] })).status).toBe(200);
+    await env.DB.prepare(
+      "UPDATE env_vars SET value = (SELECT value FROM env_vars WHERE key = 'MOVED_FROM') WHERE key = 'MOVED_TO'",
+    ).run();
+    expect((await list("?values=true&target=production")).status).toBe(500);
+    expect((await api(`${base}/MOVED_TO`, { method: "DELETE" })).status).toBe(200);
+    expect((await api(`${base}/MOVED_FROM`, { method: "DELETE" })).status).toBe(200);
+  });
+
+  it("says so when the server has no encryption key", async () => {
+    const saved = env.VIRGA_ENV_KEY;
+    env.VIRGA_ENV_KEY = "too-short";
+    try {
+      expect((await put({ key: "NOPE", value: "x" })).status).toBe(501);
+      expect((await list("?values=true")).status).toBe(501);
+      // Names can still be listed.
+      expect((await list()).status).toBe(200);
+      expect(((await (await api("/v1/meta", { token: "" })).json()) as { envVars: boolean }).envVars).toBe(false);
+    } finally {
+      env.VIRGA_ENV_KEY = saved;
+    }
+  });
+
+  it("lets a workflow read its project's variables, but a preview-only one not production's", async () => {
+    const insert = (id: string, previewOnly: number, project: string) =>
+      env.DB.prepare(
+        `INSERT INTO api_tokens (id, team_id, name, token_hash, created_at, expires_at, scope_project_id, scope_repo, scope_preview_only)
+         SELECT ?, team_id, 'scoped', ?, ?, ?, id, 'acme/env', ? FROM projects WHERE name = ?`,
+      )
+        .bind(id, sha(`vrg_${id}`), Date.now(), Date.now() + 600_000, previewOnly, project)
+        .run();
+    await insert("envfull", 0, "env-site");
+    await insert("envpreview", 1, "env-site");
+    expect((await api("/v1/projects", json({ name: "env-other" }))).status).toBe(201);
+    await insert("envother", 0, "env-other");
+
+    const full = await list("?values=true", "vrg_envfull");
+    expect(full.status).toBe(200);
+    expect(full.body.env.some((v) => v.target === "production" && v.value === "https://example.com")).toBe(true);
+
+    const limited = await list("?values=true", "vrg_envpreview");
+    expect(limited.status).toBe(200);
+    expect(limited.body.env.some((v) => v.target === "production")).toBe(false);
+    expect(limited.body.env.find((v) => v.key === "SITE_URL" && v.target === "preview")?.value).toBe(
+      "http://localhost:3000",
+    );
+    expect((await list("?values=true&target=production", "vrg_envpreview")).status).toBe(403);
+
+    // Never another project's, and never writing.
+    expect((await list("?values=true", "vrg_envother")).status).toBe(404);
+    expect((await put({ key: "X", value: "y" }, "vrg_envfull")).status).toBe(403);
+    expect((await api(`${base}/SITE_URL`, { method: "DELETE", token: "vrg_envfull" })).status).toBe(403);
+  });
+
+  it("forgets the variables when the project is removed", async () => {
+    expect((await api("/v1/projects/env-site", { method: "DELETE" })).status).toBe(200);
+    const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM env_vars").first<{ n: number }>();
+    expect(left?.n).toBe(0);
   });
 });
 

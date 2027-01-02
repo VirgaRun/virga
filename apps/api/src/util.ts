@@ -44,7 +44,7 @@ export function chunk<T>(items: T[], size: number): T[][] {
 
 export class HttpError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 404 | 409 | 411 | 413 | 501 | 502 | 503,
+    readonly status: 400 | 401 | 403 | 404 | 409 | 411 | 413 | 500 | 501 | 502 | 503,
     message: string,
     readonly details?: Record<string, unknown>,
   ) {
