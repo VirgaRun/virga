@@ -14,7 +14,7 @@ Current state: phase 2 of the plan. Static sites deploy end to end from the CLI 
 - `apps/api` — the control-plane API (Hono), mounted at `/v1`. A library; it has no Worker config of its own.
 - `apps/router` — serves hosted sites: hostname → KV → R2. A library, and the hot path for every visitor.
 - `apps/dashboard` — React + Vite single-page app, served by the platform Worker.
-- `apps/web` — the public website and docs (Astro, static). It is deployed with `virga deploy`.
+- `apps/web` — the public website and docs (Astro, static). Merging a change to it deploys virga.run through `.github/workflows/deploy-website.yml`, using Virga itself.
 - `packages/cli` — the `virga` command line (Node, bundled with esbuild).
 - `action` — the "Deploy to Virga" GitHub Action: a shell script around a committed copy of the CLI bundle (`action/dist`). After changing `packages/cli` or `packages/config`, run `pnpm action:build` and commit the result; CI checks it.
 - `packages/config` — validation rules shared by the CLI and the API (project names, manifests, `virga.json`).
