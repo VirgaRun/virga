@@ -8,12 +8,22 @@ export interface Env extends ApiEnv {
 
 const api = createApi();
 
-/** Is this hostname one of the hosted sites, as opposed to Virga itself? */
+/**
+ * Should this hostname be answered by the router (a hosted site) rather than
+ * by the dashboard and API?
+ *
+ * - Anything under DEPLOY_DOMAIN is a site, except CONTROL_HOST.
+ * - When CONTROL_HOST is set, it alone is the dashboard: every other hostname
+ *   that reaches this Worker is treated as a site, which is what lets a
+ *   project have custom domains. An unknown one gets the router's 404.
+ * - When CONTROL_HOST is not set (local development, or a workers.dev
+ *   install), hostnames outside DEPLOY_DOMAIN are the dashboard.
+ */
 export function isDeploymentHost(hostname: string, env: Pick<Env, "DEPLOY_DOMAIN" | "CONTROL_HOST">): boolean {
+  const control = env.CONTROL_HOST?.trim().toLowerCase();
+  if (control) return hostname !== control;
   const domain = env.DEPLOY_DOMAIN?.trim().toLowerCase();
-  if (!domain) return false;
-  if (hostname === env.CONTROL_HOST?.trim().toLowerCase()) return false;
-  return hostname.endsWith(`.${domain}`);
+  return Boolean(domain) && hostname.endsWith(`.${domain}`);
 }
 
 export default {

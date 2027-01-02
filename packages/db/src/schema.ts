@@ -79,6 +79,23 @@ export const projects = sqliteTable(
   (t) => [index("projects_team_idx").on(t.teamId)],
 );
 
+/** Extra hostnames, owned by the site's owner, that serve a project's production deployment. */
+export const domains = sqliteTable(
+  "domains",
+  {
+    /** Lowercase hostname. Unique across the whole install. */
+    hostname: text("hostname").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("domains_project_idx").on(t.projectId)],
+);
+
 export const deployments = sqliteTable(
   "deployments",
   {

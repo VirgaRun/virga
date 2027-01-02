@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { parseGitMeta, parseManifest, parseProjectConfig, slugifyProjectName, validateProjectName } from "./index";
+import {
+  parseGitMeta,
+  parseManifest,
+  parseProjectConfig,
+  slugifyProjectName,
+  validateCustomDomain,
+  validateProjectName,
+} from "./index";
 
 const sha = "a".repeat(64);
 
@@ -76,6 +83,32 @@ describe("parseGitMeta", () => {
       "acme/site",
     ]) {
       expect(parseGitMeta(bad)).toHaveProperty("error");
+    }
+  });
+});
+
+describe("validateCustomDomain", () => {
+  it("accepts ordinary domains", () => {
+    for (const ok of ["example.com", "www.example.com", "a-b.example.co.uk", "xn--bcher-kva.example"]) {
+      expect(validateCustomDomain(ok)).toBeNull();
+    }
+  });
+
+  it("rejects anything that is not a plain lowercase hostname", () => {
+    for (const bad of [
+      "",
+      "localhost",
+      "Example.com",
+      "https://example.com",
+      "example.com/path",
+      "-a.example.com",
+      "a..com",
+      "*.example.com",
+      "192.168.0.1",
+      "example.com:443",
+      5,
+    ]) {
+      expect(validateCustomDomain(bad)).not.toBeNull();
     }
   });
 });

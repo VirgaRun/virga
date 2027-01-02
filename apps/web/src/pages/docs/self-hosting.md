@@ -78,6 +78,25 @@ virga login --api https://virga.example.com
 virga deploy ./dist --project my-site --prod
 ```
 
+## Custom domains
+
+To serve a project on another domain, do two things.
+
+1. Tell Virga which project the domain belongs to:
+
+   ```sh
+   virga domains add example.com my-site
+   ```
+
+2. Route the domain to the Worker. The domain's DNS must be on the same Cloudflare account. Name every hostname the Worker should keep, because the list is replaced each time:
+
+   ```sh
+   cd apps/platform
+   pnpm exec wrangler deploy --domain virga.example.com --domain example.com --domain www.example.com
+   ```
+
+Cloudflare creates the DNS records and certificates. Once `CONTROL_HOST` is set, it is the only address that shows the dashboard; every other hostname is treated as a site.
+
 ## Connect GitHub
 
 Signing in to the dashboard with GitHub, and the coming Git integration, use a GitHub App that belongs to you. One command creates it with the right settings and stores its credentials on your Worker:

@@ -109,6 +109,18 @@ virga rollback --project my-site
 
 A rollback is a promotion of an earlier deployment. Nothing is rebuilt or re-uploaded; only the production hostname changes. Visitors see the change within about a minute.
 
+## Custom domains
+
+Serve a project's production deployment on a domain of your own, including an apex such as `example.com`:
+
+```sh
+virga domains add example.com my-site
+virga domains ls --project my-site
+virga domains rm example.com --project my-site
+```
+
+The domain follows production: promoting or rolling back changes what it serves. On your own install the domain must also reach the Virga Worker; see [Self-hosting](/docs/self-hosting/#custom-domains).
+
 ## Other commands
 
 ```sh
