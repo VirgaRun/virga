@@ -47,6 +47,19 @@ Put a `virga.json` in your project root to skip the flags:
 
 Then `virga deploy`, or just `virga`, is enough.
 
+### Frameworks
+
+In a project built with a framework Virga knows, you need no configuration at all: `virga` uploads the directory the framework's build writes, such as `dist` for Astro and Vite or `out` for Next.js. See [Frameworks](/docs/frameworks/) for the list.
+
+```sh
+virga build     # runs your build: the "build" script, with your package manager
+virga --prod
+```
+
+If the project has not been built, nothing is uploaded and the CLI tells you what is missing. It also refuses a directory that has a `package.json` and no `index.html`, which is source code, not a site. Naming the directory (`virga deploy <dir>`) always overrides both.
+
+`virga.json` can also hold `"buildCommand"`, which `virga build` runs in place of the build script, and `"framework"`: a name from the list, or `null` to treat the project as plain files.
+
 ### Projects set up for Vercel
 
 Without a `virga.json`, the CLI reads `outputDirectory` from your `vercel.json`, or uses `.vercel/output/static` if you have run `vercel build`. Settings it does not apply yet are named before the deploy. See [Migrate from Vercel](/docs/migrate-from-vercel/).

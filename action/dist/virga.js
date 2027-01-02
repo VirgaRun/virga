@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 // src/index.ts
+import { spawn } from "node:child_process";
 import { readFile as readFile4, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, resolve as resolve2 } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
@@ -20,6 +21,95 @@ function validateEnvKey(key) {
   if (!ENV_KEY.test(key))
     return "A variable name may hold letters, digits and underscores, and may not start with a digit.";
   return null;
+}
+
+// ../config/src/frameworks.ts
+var FRAMEWORKS = [
+  {
+    slug: "nextjs",
+    name: "Next.js",
+    packages: ["next"],
+    output: ["out"],
+    hint: 'Virga deploys static sites for now: set `output: "export"` in next.config, which makes `next build` write the `out` directory.'
+  },
+  { slug: "astro", name: "Astro", packages: ["astro"], output: ["dist"] },
+  {
+    slug: "sveltekit-1",
+    name: "SvelteKit",
+    packages: ["@sveltejs/kit"],
+    output: ["build"],
+    hint: "Virga deploys static sites for now: use @sveltejs/adapter-static, which writes the `build` directory."
+  },
+  {
+    slug: "nuxtjs",
+    name: "Nuxt",
+    packages: ["nuxt", "nuxt3"],
+    output: [".output/public", "dist"],
+    hint: "Virga deploys static sites for now: build with `nuxt generate`."
+  },
+  { slug: "gatsby", name: "Gatsby", packages: ["gatsby"], output: ["public"] },
+  { slug: "docusaurus-2", name: "Docusaurus", packages: ["@docusaurus/core"], output: ["build"] },
+  {
+    slug: "vitepress",
+    name: "VitePress",
+    packages: ["vitepress"],
+    output: [".vitepress/dist", "docs/.vitepress/dist"]
+  },
+  {
+    slug: "vuepress",
+    name: "VuePress",
+    packages: ["vuepress"],
+    output: [".vuepress/dist", "docs/.vuepress/dist"]
+  },
+  { slug: "eleventy", name: "Eleventy", packages: ["@11ty/eleventy"], output: ["_site"] },
+  {
+    slug: "remix",
+    name: "Remix",
+    packages: ["@remix-run/dev"],
+    output: ["build/client"],
+    hint: "Virga deploys static sites for now: use Remix's SPA mode."
+  },
+  {
+    slug: "react-router",
+    name: "React Router",
+    packages: ["@react-router/dev"],
+    output: ["build/client"],
+    hint: "Virga deploys static sites for now: set `ssr: false` in react-router.config."
+  },
+  {
+    slug: "solidstart-1",
+    name: "SolidStart",
+    packages: ["@solidjs/start"],
+    output: [".output/public"],
+    hint: "Virga deploys static sites for now: use the static preset."
+  },
+  { slug: "create-react-app", name: "Create React App", packages: ["react-scripts"], output: ["build"] },
+  { slug: "storybook", name: "Storybook", packages: [], output: ["storybook-static"] },
+  { slug: "parcel", name: "Parcel", packages: ["parcel"], output: ["dist"] },
+  { slug: "vite", name: "Vite", packages: ["vite"], output: ["dist"] },
+  // Hexo also has a _config.yml, so it must come before Jekyll.
+  { slug: "hexo", name: "Hexo", packages: ["hexo"], output: ["public"] },
+  { slug: "hugo", name: "Hugo", files: ["hugo.toml", "hugo.yaml", "hugo.yml", "hugo.json"], output: ["public"] },
+  { slug: "jekyll", name: "Jekyll", files: ["_config.yml", "_config.yaml"], output: ["_site"] },
+  { slug: "mkdocs", name: "MkDocs", files: ["mkdocs.yml", "mkdocs.yaml"], output: ["site"] },
+  { slug: "zola", name: "Zola", files: ["zola.toml"], output: ["public"] }
+];
+function frameworkBySlug(slug) {
+  return FRAMEWORKS.find((preset) => preset.slug === slug);
+}
+function detectFramework(project) {
+  const packages = new Set(project.packages);
+  const files = new Set(project.files);
+  return FRAMEWORKS.find(
+    (preset) => preset.packages?.some((name) => packages.has(name)) || preset.files?.some((name) => files.has(name))
+  );
+}
+function defaultBuildCommand(files) {
+  const present = new Set(files);
+  if (present.has("pnpm-lock.yaml")) return "pnpm run build";
+  if (present.has("yarn.lock")) return "yarn run build";
+  if (present.has("bun.lock") || present.has("bun.lockb")) return "bun run build";
+  return "npm run build";
 }
 
 // ../config/src/routing.ts
@@ -267,6 +357,22 @@ function validateProjectName(name) {
 function slugifyProjectName(input) {
   return input.toLowerCase().replace(/^@[^/]+\//, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, MAX_PROJECT_NAME_LENGTH).replace(/-+$/g, "");
 }
+function readBuildSettings(raw, file) {
+  const out = {};
+  if (raw.buildCommand !== void 0 && raw.buildCommand !== null) {
+    if (typeof raw.buildCommand !== "string" || raw.buildCommand.trim().length === 0) {
+      return { error: `${file}: buildCommand must be a non-empty string.` };
+    }
+    out.buildCommand = raw.buildCommand;
+  }
+  if (raw.framework !== void 0) {
+    if (raw.framework !== null && typeof raw.framework !== "string") {
+      return { error: `${file}: framework must be a string or null.` };
+    }
+    out.framework = raw.framework;
+  }
+  return out;
+}
 function parseProjectConfig(text) {
   let raw;
   try {
@@ -291,7 +397,9 @@ function parseProjectConfig(text) {
     }
     config.outputDirectory = outputDirectory;
   }
-  return { config };
+  const build2 = readBuildSettings(raw, "virga.json");
+  if ("error" in build2) return build2;
+  return { config: { ...config, ...build2 } };
 }
 var VERCEL_KEYS_NOT_APPLIED = [
   "routes",
@@ -299,10 +407,8 @@ var VERCEL_KEYS_NOT_APPLIED = [
   "crons",
   "regions",
   "images",
-  "buildCommand",
   "installCommand",
   "devCommand",
-  "framework",
   "ignoreCommand",
   "git",
   "github"
@@ -322,7 +428,9 @@ function parseVercelConfig(text) {
   if (typeof record.outputDirectory === "string" && record.outputDirectory.length > 0) {
     config.outputDirectory = record.outputDirectory;
   }
-  return { config };
+  const build2 = readBuildSettings(record, "vercel.json");
+  if ("error" in build2) return build2;
+  return { config: { ...config, ...build2 } };
 }
 
 // src/credentials.ts
@@ -550,8 +658,8 @@ function deploymentIdFrom(input) {
 }
 
 // src/project.ts
-import { readFile as readFile3, stat as stat2 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { readdir as readdir2, readFile as readFile3, stat as stat2 } from "node:fs/promises";
+import { dirname as dirname2, join as join3, resolve } from "node:path";
 var VERCEL_BUILD_OUTPUT = join3(".vercel", "output", "static");
 function readRouting(text, file, warnings) {
   const raw = JSON.parse(text);
@@ -571,24 +679,86 @@ async function readIfPresent(path) {
   }
 }
 async function resolveProject(root) {
+  const { project, framework: named, buildCommand } = await readConfig(root);
+  const files = await readdir2(root).catch(() => []);
+  const manifest = await readPackageJson(root);
+  let framework;
+  if (named === null) {
+  } else if (named !== void 0) {
+    framework = frameworkBySlug(named);
+    if (!framework) project.warnings.push(`Unknown framework "${named}"; deploying without a preset.`);
+  } else {
+    framework = detectFramework({ packages: manifest?.packages ?? [], files });
+  }
+  if (framework) project.framework = framework;
+  if (manifest) project.hasPackageJson = true;
+  if (buildCommand) project.buildCommand = buildCommand;
+  else if (manifest?.hasBuildScript) project.buildCommand = defaultBuildCommand(await lockFiles(root, files));
+  if (!project.outputDirectory && framework) {
+    for (const candidate of framework.output) {
+      const found = await stat2(join3(root, candidate)).catch(() => null);
+      if (found?.isDirectory()) {
+        project.outputDirectory = candidate;
+        if (project.source === "defaults") project.source = "framework";
+        break;
+      }
+    }
+    if (!project.outputDirectory) project.missingOutput = framework.output;
+  }
+  return project;
+}
+var LOCK_FILES = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json"];
+async function lockFiles(root, rootFiles) {
+  let dir = resolve(root);
+  let files = rootFiles;
+  for (let depth = 0; depth < 8; depth++) {
+    const found = files.filter((name) => LOCK_FILES.includes(name));
+    if (found.length > 0) return found;
+    const parent = dirname2(dir);
+    if (parent === dir) break;
+    dir = parent;
+    files = await readdir2(dir).catch(() => []);
+  }
+  return [];
+}
+async function readPackageJson(root) {
+  const text = await readIfPresent(join3(root, "package.json"));
+  if (text === null) return null;
+  try {
+    const raw = JSON.parse(text);
+    const names = (value) => value && typeof value === "object" ? Object.keys(value) : [];
+    return {
+      packages: [...names(raw.dependencies), ...names(raw.devDependencies)],
+      hasBuildScript: typeof raw.scripts?.build === "string"
+    };
+  } catch {
+    return { packages: [], hasBuildScript: false };
+  }
+}
+async function readConfig(root) {
   const virga = await readIfPresent(join3(root, "virga.json"));
   if (virga !== null) {
     const parsed = parseProjectConfig(virga);
     if ("error" in parsed) throw new CliError(parsed.error);
     const warnings2 = [];
     const routing2 = readRouting(virga, "virga.json", warnings2);
-    return { ...parsed.config, source: "virga.json", warnings: warnings2, routing: routing2 };
+    const { framework: framework2, buildCommand: buildCommand2, ...rest } = parsed.config;
+    return { project: { ...rest, source: "virga.json", warnings: warnings2, routing: routing2 }, framework: framework2, buildCommand: buildCommand2 };
   }
   const warnings = [];
   let outputDirectory;
   let source = "defaults";
   let routing;
+  let framework;
+  let buildCommand;
   const vercel = await readIfPresent(join3(root, "vercel.json"));
   if (vercel !== null) {
     const parsed = parseVercelConfig(vercel);
     if ("error" in parsed) throw new CliError(parsed.error);
     source = "vercel.json";
     outputDirectory = parsed.config.outputDirectory;
+    framework = parsed.config.framework;
+    buildCommand = parsed.config.buildCommand;
     routing = readRouting(vercel, "vercel.json", warnings);
     if (parsed.config.unsupported.length > 0) {
       warnings.push(
@@ -609,7 +779,7 @@ async function resolveProject(root) {
       }
     }
   }
-  return { outputDirectory, source, warnings, routing };
+  return { project: { outputDirectory, source, warnings, routing }, framework, buildCommand };
 }
 
 // src/index.ts
@@ -619,6 +789,8 @@ Usage
   virga [dir] [--prod]                        Deploy (same as "virga deploy")
   virga deploy [dir] [--project <name>] [--prod]
                                               Deploy a directory of static files
+  virga build                                 Run the project's build (its "build" script, or
+                                              "buildCommand" from virga.json or vercel.json)
   virga ls [--project <name>]                 List a project's deployments
   virga promote <deployment>                  Make a deployment the production one
                                               (takes a deployment id or URL)
@@ -657,7 +829,9 @@ What gets deployed, first match wins:
   virga.json         { "name": "my-site", "outputDirectory": "dist" }
   vercel.json        its "outputDirectory"
   .vercel/output     the static files from "vercel build"
+  a known framework  where its build writes: dist for Astro and Vite, out for Next.js, ...
   otherwise          the current directory
+A project that has not been built is not uploaded: build it, or name the directory.
 
 Options
   -t, --token <token>                         Use this token for one command
@@ -679,6 +853,8 @@ async function main() {
       prod: { type: "boolean" },
       "production-branch": { type: "string" },
       environment: { type: "string" },
+      // Accepted for compatibility with `vercel deploy --prebuilt`: Virga always uploads what is already built.
+      prebuilt: { type: "boolean" },
       // Accepted for compatibility with `vercel env add --force`; setting always replaces.
       force: { type: "boolean" }
     }
@@ -725,6 +901,8 @@ async function main() {
       return rollback(rest[0], values.project);
     case "promote":
       return promote(rest[0]);
+    case "build":
+      return build();
     case "deploy":
       return deploy(rest[0], values.project, prod);
     default: {
@@ -966,16 +1144,60 @@ async function rollback(arg, projectArg) {
   }
   return promote(previous.id);
 }
+async function build() {
+  const config = await resolveProject(".");
+  if (!config.buildCommand) {
+    throw new CliError(
+      'Nothing to build: there is no "build" script in package.json and no buildCommand in virga.json.'
+    );
+  }
+  log(`Running: ${config.buildCommand}`);
+  const child = spawn(config.buildCommand, { shell: true, stdio: "inherit", env: { ...process.env, VIRGA: "1" } });
+  const code = await new Promise((done, fail) => {
+    child.on("error", fail);
+    child.on("close", done);
+  });
+  if (code !== 0) throw new CliError(`The build failed (${config.buildCommand} exited with ${code ?? "a signal"}).`);
+  const built = await resolveProject(".");
+  if (built.outputDirectory) log(`Built. \`virga deploy\` will upload ${built.outputDirectory}.`);
+}
+async function checkBuilt(config) {
+  const how = config.buildCommand ? `Build it first with \`virga build\` (${config.buildCommand})` : "Build it first";
+  if (config.framework && config.missingOutput) {
+    const where = config.missingOutput.map((dir) => `\`${dir}\``).join(" or ");
+    throw new CliError(
+      `This is a ${config.framework.name} project, but its build output (${where}) is not there. ${how}, or name the directory to deploy: virga deploy <dir>.${config.framework.hint ? `
+${config.framework.hint}` : ""}`
+    );
+  }
+  if (!config.outputDirectory && config.hasPackageJson) {
+    const index = await stat3("index.html").catch(() => null);
+    if (!index) {
+      throw new CliError(
+        `This directory has a package.json and no index.html, so it looks like source code, not a built site. ${how}, then name the directory to deploy: virga deploy <dir> (or set "outputDirectory" in virga.json).`
+      );
+    }
+  }
+}
 async function deploy(dirArg, projectArg, prod) {
   const config = await resolveProject(".");
   for (const warning of config.warnings) log(`Note: ${warning}`);
-  const root = resolve(dirArg ?? config.outputDirectory ?? ".");
+  if (!dirArg) {
+    await checkBuilt(config);
+    if (config.source === "framework" && config.framework) {
+      log(`Detected ${config.framework.name}: deploying ${config.outputDirectory}`);
+    }
+  }
+  const root = resolve2(dirArg ?? config.outputDirectory ?? ".");
   const project = projectArg ?? config.name ?? slugifyProjectName(basename(process.cwd()));
   const nameError = validateProjectName(project);
   if (nameError) throw new CliError(`${nameError} Set one with --project or "name" in virga.json.`);
   const client = new Client(await actionsCredentials(project) ?? await loadCredentials());
   const files = await collectFiles(root);
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
+  if (!files.some((f) => f.path === "/index.html")) {
+    log("Note: there is no index.html at the top of this directory, so the site's front page will not be found.");
+  }
   log(`Deploying ${files.length} files (${formatBytes(totalSize)}) from ${root} to project "${project}"`);
   const created = await client.request("POST", "/v1/deployments", {
     project,
