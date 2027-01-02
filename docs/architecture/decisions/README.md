@@ -16,3 +16,4 @@ Each file records one decision: what was decided, why, and what follows from it.
 | 0006 | [AGPL-3.0, with contributions under the DCO](0006-agpl-and-dco.md)                              | Accepted |
 | 0007 | [The OpenAPI document is the API contract](0007-openapi-contract.md)                            | Accepted |
 | 0008 | [Routing rules are compiled at deploy time and stored with the manifest](0008-routing-rules.md) | Accepted |
+| 0009 | [Custom domains, and the control host as the only dashboard](0009-custom-domains.md)            | Accepted |

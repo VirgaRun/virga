@@ -125,6 +125,59 @@ export const openapi = {
         },
       },
     },
+    "/v1/projects/{name}/domains": {
+      get: {
+        tags: ["Projects"],
+        summary: "List a project's custom domains",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["domains"],
+            properties: { domains: { type: "array", items: ref("Domain") } },
+          }),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+        },
+      },
+      post: {
+        tags: ["Projects"],
+        summary: "Serve the project's production deployment on a custom domain",
+        description:
+          "Records the domain. The hostname must also be routed to the Virga Worker by whoever runs the install.",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { type: "object", required: ["hostname"], properties: { hostname: { type: "string" } } },
+            },
+          },
+        },
+        responses: {
+          "201": json({ type: "object", required: ["domain"], properties: { domain: ref("Domain") } }),
+          "400": error("The hostname is not valid, or is reserved."),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+          "409": error("The domain is already in use."),
+        },
+      },
+    },
+    "/v1/projects/{name}/domains/{hostname}": {
+      delete: {
+        tags: ["Projects"],
+        summary: "Remove a custom domain from a project",
+        parameters: [
+          { name: "name", in: "path", required: true, schema: { type: "string" } },
+          { name: "hostname", in: "path", required: true, schema: { type: "string" } },
+        ],
+        responses: {
+          "200": json(ref("Ok")),
+          ...unauthorized,
+          "404": error("No such project, or the domain is not on it."),
+        },
+      },
+    },
     "/v1/projects/{name}": {
       get: {
         tags: ["Projects"],
@@ -393,6 +446,11 @@ export const openapi = {
           rewrites: { type: "array", items: { type: "object" } },
           headers: { type: "array", items: { type: "object" } },
         },
+      },
+      Domain: {
+        type: "object",
+        required: ["hostname", "createdAt"],
+        properties: { hostname: { type: "string" }, createdAt: { type: "integer" } },
       },
       GitMeta: {
         type: "object",

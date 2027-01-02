@@ -71,6 +71,7 @@ beforeAll(async () => {
   env = {
     ...proxy.env,
     DEPLOY_DOMAIN: DOMAIN,
+    CONTROL_HOST: new URL(CONTROL).hostname,
     VIRGA_BOOTSTRAP_TOKEN: BOOTSTRAP,
     ASSETS: { fetch: async () => new Response("dashboard") } as unknown as Fetcher,
   };
@@ -87,12 +88,21 @@ beforeAll(async () => {
 afterAll(() => dispose?.());
 
 describe("host dispatch", () => {
-  it("sends only deploy-domain hosts to the router", () => {
+  it("sends every host but the control host to the router", () => {
     const e = { DEPLOY_DOMAIN: "example.com", CONTROL_HOST: "virga.example.com" };
     expect(isDeploymentHost("site.example.com", e)).toBe(true);
     expect(isDeploymentHost("virga.example.com", e)).toBe(false);
+    // Custom domains: anything else that reaches the Worker is a site.
+    expect(isDeploymentHost("example.com", e)).toBe(true);
+    expect(isDeploymentHost("www.customer.test", e)).toBe(true);
+  });
+
+  it("without a control host, sends only deploy-domain hosts to the router", () => {
+    const e = { DEPLOY_DOMAIN: "example.com" };
+    expect(isDeploymentHost("site.example.com", e)).toBe(true);
     expect(isDeploymentHost("example.com", e)).toBe(false);
     expect(isDeploymentHost("evilexample.com", e)).toBe(false);
+    expect(isDeploymentHost("localhost", e)).toBe(false);
     expect(isDeploymentHost("site.example.com", {})).toBe(false);
   });
 
@@ -230,6 +240,59 @@ describe("routing rules from vercel.json", () => {
       }),
     );
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("custom domains", () => {
+  const PAGE_ONE = { "/index.html": "<h1>domains one</h1>" };
+  const PAGE_TWO = { "/index.html": "<h1>domains two</h1>" };
+  const site = (host: string) => call(`https://${host}/`, { token: "" });
+  const add = (project: string, hostname: unknown, token?: string) =>
+    api(`/v1/projects/${project}/domains`, { ...json({ hostname }), token });
+
+  it("serves production on an added domain, follows promotion, and stops when removed", async () => {
+    const first = await deploySite("domains-a", "production", PAGE_ONE);
+    expect((await site("www.customer.test")).status).toBe(404);
+
+    expect((await add("domains-a", "WWW.Customer.test")).status).toBe(201);
+    expect((await add("domains-a", "www.customer.test")).status).toBe(201);
+    const live = await site("www.customer.test");
+    expect(await live.text()).toBe(PAGE_ONE["/index.html"]);
+    expect(live.headers.get("x-robots-tag")).toBeNull();
+
+    await deploySite("domains-a", "production", PAGE_TWO);
+    expect(await (await site("www.customer.test")).text()).toBe(PAGE_TWO["/index.html"]);
+
+    expect((await api(`/v1/deployments/${first.deployment.id}/promote`, { method: "POST" })).status).toBe(200);
+    expect(await (await site("www.customer.test")).text()).toBe(PAGE_ONE["/index.html"]);
+
+    const list = (await (await api("/v1/projects/domains-a/domains")).json()) as { domains: { hostname: string }[] };
+    expect(list.domains.map((d) => d.hostname)).toEqual(["www.customer.test"]);
+
+    expect((await api("/v1/projects/domains-a/domains/www.customer.test", { method: "DELETE" })).status).toBe(200);
+    expect((await site("www.customer.test")).status).toBe(404);
+  });
+
+  it("starts serving a domain added before the first production deployment", async () => {
+    await deploySite("domains-early", "preview", { "/index.html": "<h1>domains early preview</h1>" });
+    expect((await add("domains-early", "early.customer.test")).status).toBe(201);
+    expect((await site("early.customer.test")).status).toBe(404);
+    await deploySite("domains-early", "production", { "/index.html": "<h1>domains early live</h1>" });
+    expect(await (await site("early.customer.test")).text()).toBe("<h1>domains early live</h1>");
+  });
+
+  it("refuses reserved, malformed and taken hostnames", async () => {
+    await deploySite("domains-b", "production", { "/index.html": "<h1>domains b</h1>" });
+    expect((await add("domains-b", "control.example")).status).toBe(400);
+    expect((await add("domains-b", `victim.${DOMAIN}`)).status).toBe(400);
+    expect((await add("domains-b", "https://x.test/")).status).toBe(400);
+    expect((await add("domains-b", 5)).status).toBe(400);
+    expect((await add("domains-b", "taken.customer.test")).status).toBe(201);
+    await deploySite("domains-c", "production", { "/index.html": "<h1>domains c</h1>" });
+    expect((await add("domains-c", "taken.customer.test")).status).toBe(409);
+    expect((await add("no-such-project", "x.customer.test")).status).toBe(404);
+    // Still the first project's site.
+    expect(await (await site("taken.customer.test")).text()).toBe("<h1>domains b</h1>");
   });
 });
 

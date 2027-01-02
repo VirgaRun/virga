@@ -5,6 +5,7 @@ import {
   parseGitMeta,
   parseManifest,
   parseRouting,
+  validateCustomDomain,
   validateProjectName,
 } from "@virga/config";
 import {
@@ -12,6 +13,7 @@ import {
   blobs,
   type Db,
   deployments,
+  domains,
   type HostRecord,
   hostKey,
   manifestKey,
@@ -81,7 +83,79 @@ async function findMissing(db: Db, teamId: string, hashes: string[]): Promise<st
   return hashes.filter((h) => !have.has(h));
 }
 
+/** Point every custom domain of a project at a deployment. */
+async function pointDomains(c: Context<AppEnv>, projectId: string, record: HostRecord): Promise<void> {
+  const rows = await c.get("db").query.domains.findMany({ where: eq(domains.projectId, projectId) });
+  await Promise.all(rows.map((row) => c.env.ROUTES.put(hostKey(row.hostname), JSON.stringify(record))));
+}
+
+async function findProject(c: Context<AppEnv>) {
+  const project = await c.get("db").query.projects.findFirst({
+    where: and(eq(projects.name, c.req.param("name") ?? ""), eq(projects.teamId, c.get("principal").teamId)),
+  });
+  if (!project) throw new HttpError(404, "Project not found.");
+  return project;
+}
+
 export const projectRoutes = new Hono<AppEnv>();
+
+projectRoutes.get("/:name/domains", async (c) => {
+  const project = await findProject(c);
+  const rows = await c.get("db").query.domains.findMany({
+    where: eq(domains.projectId, project.id),
+    orderBy: domains.hostname,
+  });
+  return c.json({ domains: rows.map((row) => ({ hostname: row.hostname, createdAt: row.createdAt })) });
+});
+
+// Serve a project's production deployment on a hostname of the owner's own.
+// This records the hostname; whoever runs the install must also route it to
+// the Worker (see the self-hosting guide).
+projectRoutes.post("/:name/domains", async (c) => {
+  const project = await findProject(c);
+  const body = (await c.req.json().catch(() => null)) as { hostname?: unknown } | null;
+  const hostname = typeof body?.hostname === "string" ? body.hostname.trim().toLowerCase().replace(/\.$/, "") : "";
+  const problem = validateCustomDomain(hostname);
+  if (problem) throw new HttpError(400, problem);
+
+  const control = c.env.CONTROL_HOST?.trim().toLowerCase();
+  const deploy = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
+  if (hostname === control) throw new HttpError(400, "That is the address of this Virga dashboard.");
+  // Names under the deploy domain belong to projects and deployments.
+  if (deploy && hostname.endsWith(`.${deploy}`)) {
+    throw new HttpError(400, `Addresses under ${deploy} are assigned by project name and cannot be added as domains.`);
+  }
+
+  const db = c.get("db");
+  const { teamId } = c.get("principal");
+  await db
+    .insert(domains)
+    .values({ hostname, projectId: project.id, teamId, createdAt: Date.now() })
+    .onConflictDoNothing();
+  const row = await db.query.domains.findFirst({ where: eq(domains.hostname, hostname) });
+  if (!row || row.teamId !== teamId || row.projectId !== project.id) {
+    throw new HttpError(409, `The domain ${hostname} is already in use.`);
+  }
+  if (project.productionDeploymentId) {
+    const record: HostRecord = { deploymentId: project.productionDeploymentId, teamId, production: true };
+    await c.env.ROUTES.put(hostKey(hostname), JSON.stringify(record));
+  }
+  return c.json({ domain: { hostname: row.hostname, createdAt: row.createdAt } }, 201);
+});
+
+projectRoutes.delete("/:name/domains/:hostname", async (c) => {
+  const project = await findProject(c);
+  const hostname = c.req.param("hostname").toLowerCase();
+  const db = c.get("db");
+  const row = await db.query.domains.findFirst({
+    where: and(eq(domains.hostname, hostname), eq(domains.projectId, project.id)),
+  });
+  if (!row) throw new HttpError(404, "That domain is not on this project.");
+  // Stop serving first, then forget it.
+  await c.env.ROUTES.delete(hostKey(hostname));
+  await db.delete(domains).where(eq(domains.hostname, hostname));
+  return c.json({ ok: true });
+});
 
 projectRoutes.get("/", async (c) => {
   const rows = await c.get("db").query.projects.findMany({
@@ -231,6 +305,7 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
   const readyAt = Date.now();
   if (deployment.target === "production") {
     await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), record(true));
+    await pointDomains(c, project.id, { deploymentId: deployment.id, teamId, production: true });
     await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
   }
   await db.update(deployments).set({ status: "ready", readyAt }).where(eq(deployments.id, deployment.id));
@@ -272,6 +347,7 @@ deploymentRoutes.post("/:id/promote", async (c) => {
 
   const record: HostRecord = { deploymentId: deployment.id, teamId, production: true };
   await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), JSON.stringify(record));
+  await pointDomains(c, project.id, record);
   await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
   return c.json({
     deployment: present(c, deployment, { name: project.name, productionDeploymentId: deployment.id }),

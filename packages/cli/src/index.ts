@@ -21,6 +21,10 @@ Usage
                                               (takes a deployment id or URL)
   virga rollback [deployment]                 Go back to the previous production
                                               deployment, or to the one given
+  virga domains ls [--project <name>]         List a project's custom domains
+  virga domains add <domain> [project]        Serve production on a domain of your own
+  virga domains rm <domain> [--project <name>]
+                                              Stop serving on that domain
   virga projects                              List projects
   virga login --api <url> [--token <token>]   Save a login (asks for the token if not given)
   virga logout                                Forget the saved login
@@ -89,6 +93,9 @@ async function main(): Promise<void> {
     case "ls":
     case "list":
       return listDeployments(values.project);
+    case "domains":
+    case "domain":
+      return domains(rest, values.project);
     case "rollback":
       return rollback(rest[0], values.project);
     case "promote":
@@ -165,6 +172,35 @@ async function promote(arg: string | undefined): Promise<void> {
   log(`Production for "${deployment.project}" now serves ${deployment.url}`);
   log("Visitors see the change within about a minute.");
   process.stdout.write(`${deployment.productionUrl ?? deployment.url}\n`);
+}
+
+async function domains(args: string[], projectArg: string | undefined): Promise<void> {
+  const [action = "ls", hostname, projectPositional] = args;
+  const project =
+    projectArg ?? projectPositional ?? (await resolveProject(".")).name ?? slugifyProjectName(basename(process.cwd()));
+  const base = `/v1/projects/${encodeURIComponent(project)}/domains`;
+  const client = new Client(await loadCredentials());
+
+  if (action === "ls" || action === "list") {
+    const { domains: rows } = await client.request<{ domains: { hostname: string }[] }>("GET", base);
+    if (rows.length === 0) return log(`Project "${project}" has no custom domains.`);
+    for (const row of rows) process.stdout.write(`${row.hostname}\n`);
+    return;
+  }
+  if (!hostname) throw new CliError(`Give the domain: virga domains ${action} www.example.com`);
+  if (action === "add") {
+    const { domain } = await client.request<{ domain: { hostname: string } }>("POST", base, { hostname });
+    log(`Added ${domain.hostname} to project "${project}".`);
+    log("It serves the project's production deployment once the domain is routed to your Virga Worker.");
+    process.stdout.write(`https://${domain.hostname}\n`);
+    return;
+  }
+  if (action === "rm" || action === "remove") {
+    await client.request("DELETE", `${base}/${encodeURIComponent(hostname.toLowerCase())}`);
+    log(`Removed ${hostname} from project "${project}".`);
+    return;
+  }
+  throw new CliError("Use `virga domains ls`, `virga domains add <domain>` or `virga domains rm <domain>`.");
 }
 
 /** Promote the production deployment that was live before the current one. */

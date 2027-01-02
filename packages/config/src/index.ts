@@ -210,3 +210,22 @@ export function parseGitMeta(input: unknown): { git: GitMeta | null } | { error:
 }
 
 export * from "./routing";
+
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * Check a custom domain such as "example.com" or "www.example.com". Returns
+ * an error message, or null. The name must already be lowercase.
+ */
+export function validateCustomDomain(hostname: unknown): string | null {
+  if (typeof hostname !== "string" || hostname.length === 0) return "A domain is needed, for example www.example.com.";
+  if (hostname.length > 253) return "That domain is too long.";
+  if (hostname !== hostname.toLowerCase()) return "Write the domain in lowercase.";
+  const labels = hostname.split(".");
+  if (labels.length < 2) return "A domain needs at least two parts, for example example.com.";
+  if (!labels.every((label) => DNS_LABEL.test(label))) {
+    return "A domain may contain only letters, digits, hyphens and dots. Leave out https:// and any path.";
+  }
+  if (/^\d+$/.test(labels[labels.length - 1] as string)) return "An IP address cannot be used as a domain.";
+  return null;
+}
