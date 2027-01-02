@@ -37,6 +37,11 @@ export function hostRecord(project: ProtectedProject, deploymentId: string, prod
   return record;
 }
 
+/** Whether two readings of a project's settings would build different host records. */
+export function protectionDiffers(a: ProtectedProject, b: ProtectedProject): boolean {
+  return a.protectionMode !== b.protectionMode || a.protection !== b.protection;
+}
+
 type Project = ProtectedProject & { id: string; name: string; productionDeploymentId: string | null };
 type FindProject = (c: Context<AppEnv>) => Promise<Project>;
 
@@ -44,8 +49,12 @@ const chunk = <T>(items: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 
 /** Write the record of every hostname that serves the project again. */
-async function rewriteHostRecords(c: Context<AppEnv>, project: Project): Promise<number> {
+async function rewriteHostRecords(c: Context<AppEnv>, projectId: string): Promise<number> {
   const db = c.get("db");
+  // Read the project now, not when the request began: which deployment
+  // production serves may have changed since, and these records say which.
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
+  if (!project) return 0;
   const writes: [hostname: string, record: HostRecord][] = [];
   const ready = await db.query.deployments.findMany({
     where: and(eq(deployments.projectId, project.id), eq(deployments.status, "ready")),
@@ -100,7 +109,7 @@ export function addProtectionRoutes(routes: Hono<AppEnv>, findProject: FindProje
     // The setting first: a deployment finished while the records are being
     // rewritten then already gets the new one.
     await c.get("db").update(projects).set(next).where(eq(projects.id, project.id));
-    const hostnames = await rewriteHostRecords(c, { ...project, ...next });
+    const hostnames = await rewriteHostRecords(c, project.id);
     return c.json({ protection: { mode }, hostnames });
   });
 }

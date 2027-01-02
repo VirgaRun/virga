@@ -1212,6 +1212,9 @@ describe("the MCP server for AI agents", () => {
         })
       ).isError,
     ).toBe(true);
+    // A name may not be a path step that would lead to another route.
+    expect((await callTool(client, "get_project", { project: ".." })).text).toBe("project is not valid.");
+    expect((await callTool(client, "promote_deployment", { deployment: "." })).isError).toBe(true);
     await expect(client.callTool({ name: "no_such_tool", arguments: {} })).rejects.toThrow(/Unknown tool/);
     // Nothing was created by the refused calls.
     expect((await api("/v1/projects/mcp-big")).status).toBe(404);

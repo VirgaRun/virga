@@ -28,7 +28,7 @@ import { type Context, Hono } from "hono";
 import { countDeployment, deleteDeploymentRow, findMissing, pendingManifestKey, storeBlob, touchUnused } from "./blobs";
 import type { AppEnv } from "./env";
 import { addEnvRoutes } from "./envvars";
-import { addProtectionRoutes, hostRecord } from "./protection";
+import { addProtectionRoutes, hostRecord, protectionDiffers } from "./protection";
 import { chunk, HttpError, randomId, sha256Hex } from "./util";
 
 type Deployment = typeof deployments.$inferSelect;
@@ -455,16 +455,25 @@ deploymentRoutes.post("/:id/finalize", async (c) => {
   // Manifest first, hostnames second: a hostname must never point at a
   // deployment whose manifest is not there yet.
   await c.env.ROUTES.put(manifestKey(deployment.id), packDeployment(stored));
-  const record = (production: boolean): string => JSON.stringify(hostRecord(project, deployment.id, production));
-  await c.env.ROUTES.put(hostKey(deployment.hostname), record(false));
+  const writeHostnames = async (settings: typeof project) => {
+    await c.env.ROUTES.put(hostKey(deployment.hostname), JSON.stringify(hostRecord(settings, deployment.id, false)));
+    if (deployment.target !== "production") return;
+    const production = hostRecord(settings, deployment.id, true);
+    await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), JSON.stringify(production));
+    await pointDomains(c, project.id, production);
+  };
+  await writeHostnames(project);
 
   const readyAt = Date.now();
   if (deployment.target === "production") {
-    await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), record(true));
-    await pointDomains(c, project.id, hostRecord(project, deployment.id, true));
     await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
   }
   await db.update(deployments).set({ status: "ready", readyAt }).where(eq(deployments.id, deployment.id));
+  // Password protection may have been switched on while this ran. A change
+  // made before this point did not see this deployment as ready and so did
+  // not cover it; one made after it will. Check, so neither leaves it open.
+  const settings = await db.query.projects.findFirst({ where: eq(projects.id, project.id) });
+  if (settings && protectionDiffers(settings, project)) await writeHostnames(settings);
   await c.env.BUCKET.delete(pendingManifestKey(deployment.id));
 
   const productionDeploymentId = deployment.target === "production" ? deployment.id : project.productionDeploymentId;
@@ -525,10 +534,16 @@ deploymentRoutes.post("/:id/promote", async (c) => {
     throw new HttpError(409, "Only a ready deployment can be promoted to production.");
   }
 
-  const record = hostRecord(project, deployment.id, true);
-  await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), JSON.stringify(record));
-  await pointDomains(c, project.id, record);
+  const point = async (settings: typeof project) => {
+    const record = hostRecord(settings, deployment.id, true);
+    await c.env.ROUTES.put(hostKey(`${project.name}.${domain}`), JSON.stringify(record));
+    await pointDomains(c, project.id, record);
+  };
+  await point(project);
   await db.update(projects).set({ productionDeploymentId: deployment.id }).where(eq(projects.id, project.id));
+  // As in finalize: do not let a protection change made meanwhile be lost.
+  const settings = await db.query.projects.findFirst({ where: eq(projects.id, project.id) });
+  if (settings && protectionDiffers(settings, project)) await point(settings);
   return c.json({
     deployment: present(c, deployment, { name: project.name, productionDeploymentId: deployment.id }),
   });
