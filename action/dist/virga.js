@@ -3,7 +3,7 @@
 // src/index.ts
 import { spawn } from "node:child_process";
 import { readFile as readFile4, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, resolve as resolve2 } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
@@ -659,7 +659,7 @@ function deploymentIdFrom(input) {
 
 // src/project.ts
 import { readdir as readdir2, readFile as readFile3, stat as stat2 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { dirname as dirname2, join as join3, resolve } from "node:path";
 var VERCEL_BUILD_OUTPUT = join3(".vercel", "output", "static");
 function readRouting(text, file, warnings) {
   const raw = JSON.parse(text);
@@ -693,7 +693,7 @@ async function resolveProject(root) {
   if (framework) project.framework = framework;
   if (manifest) project.hasPackageJson = true;
   if (buildCommand) project.buildCommand = buildCommand;
-  else if (manifest?.hasBuildScript) project.buildCommand = defaultBuildCommand(files);
+  else if (manifest?.hasBuildScript) project.buildCommand = defaultBuildCommand(await lockFiles(root, files));
   if (!project.outputDirectory && framework) {
     for (const candidate of framework.output) {
       const found = await stat2(join3(root, candidate)).catch(() => null);
@@ -706,6 +706,20 @@ async function resolveProject(root) {
     if (!project.outputDirectory) project.missingOutput = framework.output;
   }
   return project;
+}
+var LOCK_FILES = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json"];
+async function lockFiles(root, rootFiles) {
+  let dir = resolve(root);
+  let files = rootFiles;
+  for (let depth = 0; depth < 8; depth++) {
+    const found = files.filter((name) => LOCK_FILES.includes(name));
+    if (found.length > 0) return found;
+    const parent = dirname2(dir);
+    if (parent === dir) break;
+    dir = parent;
+    files = await readdir2(dir).catch(() => []);
+  }
+  return [];
 }
 async function readPackageJson(root) {
   const text = await readIfPresent(join3(root, "package.json"));
@@ -1174,7 +1188,7 @@ async function deploy(dirArg, projectArg, prod) {
       log(`Detected ${config.framework.name}: deploying ${config.outputDirectory}`);
     }
   }
-  const root = resolve(dirArg ?? config.outputDirectory ?? ".");
+  const root = resolve2(dirArg ?? config.outputDirectory ?? ".");
   const project = projectArg ?? config.name ?? slugifyProjectName(basename(process.cwd()));
   const nameError = validateProjectName(project);
   if (nameError) throw new CliError(`${nameError} Set one with --project or "name" in virga.json.`);

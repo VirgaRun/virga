@@ -72,6 +72,17 @@ describe("resolveProject", () => {
       expect(project.missingOutput).toBeUndefined();
     });
 
+    it("finds the package manager of a monorepo from a lock file further up", async () => {
+      await writeFile(join(root, "yarn.lock"), "");
+      const app = join(root, "apps", "web");
+      await mkdir(app, { recursive: true });
+      await writeFile(
+        join(app, "package.json"),
+        JSON.stringify({ devDependencies: { vite: "1" }, scripts: { build: "x" } }),
+      );
+      expect((await resolveProject(app)).buildCommand).toBe("yarn run build");
+    });
+
     it("says what is missing when the project has not been built", async () => {
       await pkg({ next: "15.0.0", react: "19.0.0" });
       const project = await resolveProject(root);

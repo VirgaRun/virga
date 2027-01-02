@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   defaultBuildCommand,
   detectFramework,
@@ -78,7 +78,7 @@ export async function resolveProject(root: string): Promise<ResolvedProject> {
   if (framework) project.framework = framework;
   if (manifest) project.hasPackageJson = true;
   if (buildCommand) project.buildCommand = buildCommand;
-  else if (manifest?.hasBuildScript) project.buildCommand = defaultBuildCommand(files);
+  else if (manifest?.hasBuildScript) project.buildCommand = defaultBuildCommand(await lockFiles(root, files));
 
   if (!project.outputDirectory && framework) {
     for (const candidate of framework.output) {
@@ -92,6 +92,27 @@ export async function resolveProject(root: string): Promise<ResolvedProject> {
     if (!project.outputDirectory) project.missingOutput = framework.output;
   }
   return project;
+}
+
+const LOCK_FILES = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json"];
+
+/**
+ * The lock files that say which package manager the project uses. In a
+ * monorepo the lock file is in a directory above, so look upwards until one
+ * is found.
+ */
+async function lockFiles(root: string, rootFiles: string[]): Promise<string[]> {
+  let dir = resolve(root);
+  let files = rootFiles;
+  for (let depth = 0; depth < 8; depth++) {
+    const found = files.filter((name) => LOCK_FILES.includes(name));
+    if (found.length > 0) return found;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+    files = await readdir(dir).catch(() => [] as string[]);
+  }
+  return [];
 }
 
 async function readPackageJson(root: string): Promise<{ packages: string[]; hasBuildScript: boolean } | null> {
