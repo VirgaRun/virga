@@ -586,6 +586,7 @@ function ProjectSettings() {
       </section>
       <EnvVars base={base} />
       <Protection base={base} />
+      <Retention base={base} />
       <section className="card settings">
         <h2>GitHub Repositories</h2>
         <p className="muted">
@@ -659,6 +660,75 @@ function ProjectSettings() {
 }
 
 const ENV_TARGETS = ["production", "preview", "development"] as const;
+
+function Retention({ base }: { base: string }) {
+  const [load, reload] = useApi<{ project: { previewRetentionDays?: number | null } }>(base);
+  const [days, setDays] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  return (
+    <section className="card settings">
+      <h2>Preview Retention</h2>
+      <p className="muted">
+        Remove preview deployments automatically once they are older than a number of days. The deployment production
+        serves, and deployments made as production, are never removed this way. Leave empty to keep previews until you
+        remove them.
+      </p>
+      {error && <p className="error">{error}</p>}
+      <Loaded load={load}>
+        {(data) => {
+          const current = data.project.previewRetentionDays ?? null;
+          const shown = days ?? (current === null ? "" : String(current));
+          async function save(e: FormEvent) {
+            e.preventDefault();
+            setError(null);
+            setSaved(false);
+            const previewDays = shown.trim() === "" ? null : Number(shown);
+            if (previewDays !== null && current === null) {
+              const ok = confirm(
+                `Previews older than ${previewDays} day${previewDays === 1 ? "" : "s"} will be removed within the hour, and cannot be brought back. Continue?`,
+              );
+              if (!ok) return;
+            }
+            try {
+              await api(`${base}/retention`, { method: "PUT", body: { previewDays } });
+              setDays(null);
+              setSaved(true);
+              reload();
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          }
+          return (
+            <form className="stack" onSubmit={save}>
+              <input
+                aria-label="Days to keep preview deployments"
+                type="number"
+                min={1}
+                max={3650}
+                step={1}
+                value={shown}
+                onChange={(e) => setDays(e.target.value)}
+                placeholder="Days (empty keeps them)"
+              />
+              <div className="checks">
+                <button
+                  className="button primary"
+                  type="submit"
+                  disabled={shown === (current === null ? "" : String(current))}
+                >
+                  Save
+                </button>
+                {saved && <span className="muted small">Saved.</span>}
+              </div>
+            </form>
+          );
+        }}
+      </Loaded>
+    </section>
+  );
+}
 
 const PROTECTION_LABELS: Record<string, string> = {
   off: "Off: anyone with the address can open it",

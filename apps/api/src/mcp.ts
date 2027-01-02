@@ -179,6 +179,22 @@ const TOOLS: Tool[] = [
       api("DELETE", `/v1/projects/${seg(args.project, "project")}/domains/${seg(args.domain, "domain")}`),
   },
   {
+    name: "set_retention",
+    title: "Set how long previews are kept",
+    description:
+      "Remove the project's preview deployments automatically once they are older than a number of days. The deployment production serves, and deployments made as production, are never removed this way. Removed deployments cannot be brought back.",
+    inputSchema: object(
+      {
+        project: PROJECT,
+        previewDays: { type: ["integer", "null"], description: "1 to 3650, or null to keep previews for good." },
+      },
+      ["project", "previewDays"],
+    ),
+    annotations: { destructiveHint: true, idempotentHint: true },
+    run: (args, api) =>
+      api("PUT", `/v1/projects/${seg(args.project, "project")}/retention`, { previewDays: args.previewDays ?? null }),
+  },
+  {
     name: "set_protection",
     title: "Set password protection",
     description:

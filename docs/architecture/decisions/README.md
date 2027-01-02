@@ -23,3 +23,4 @@ Each file records one decision: what was decided, why, and what follows from it.
 | 0013 | [A rewrite to another site is proxied by the router](0013-rewrites-to-another-site.md)                     | Accepted |
 | 0014 | [The MCP server is a thin layer over the HTTP API](0014-mcp-server.md)                                     | Accepted |
 | 0015 | [Password protection is checked by the router from the host record](0015-password-protection.md)           | Accepted |
+| 0016 | [Old previews are removed by the hourly clean-up, only where a project asks](0016-preview-retention.md)    | Accepted |

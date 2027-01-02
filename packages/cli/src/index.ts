@@ -49,6 +49,9 @@ Usage
   virga env pull [file] [--environment <environment>]
                                               Write the variables to a file (default .env.local,
                                               default environment development)
+  virga retention [<days>|off] [--project <name>]
+                                              Remove preview deployments older than so many days,
+                                              automatically. Without an argument, shows the setting
   virga protect [off|previews|all] [--project <name>]
                                               Ask visitors for a password: on preview addresses,
                                               or on every address. The password is read from
@@ -141,6 +144,8 @@ async function main(): Promise<void> {
     case "domains":
     case "domain":
       return domains(rest, values.project);
+    case "retention":
+      return retention(rest[0], values.project);
     case "protect":
     case "protection":
       return protect(rest[0], values.project);
@@ -297,6 +302,29 @@ async function readStandardInput(): Promise<string> {
   for await (const piece of process.stdin) data += piece;
   // `echo value | virga env add NAME` should not store the line break echo adds.
   return data.replace(/\r?\n$/, "");
+}
+
+async function retention(value: string | undefined, projectArg: string | undefined): Promise<void> {
+  const project = projectArg ?? (await resolveProject(".")).name ?? slugifyProjectName(basename(process.cwd()));
+  const client = new Client(await loadCredentials());
+  const path = `/v1/projects/${encodeURIComponent(project)}`;
+  const describe = (days: number | null) =>
+    days === null
+      ? "preview deployments are kept until you remove them"
+      : `preview deployments are removed after ${days} day${days === 1 ? "" : "s"}`;
+  if (value === undefined) {
+    const { project: now } = await client.request<{ project: { previewRetentionDays: number | null } }>("GET", path);
+    return log(`Project "${project}": ${describe(now.previewRetentionDays ?? null)}.`);
+  }
+  const days = value === "off" ? null : Number(value);
+  if (days !== null && (!/^\d+$/.test(value) || days < 1)) {
+    throw new CliError("Use `virga retention <days>`, for example `virga retention 30`, or `virga retention off`.");
+  }
+  await client.request("PUT", `${path}/retention`, { previewDays: days });
+  log(`Project "${project}": ${describe(days)}.`);
+  if (days !== null) {
+    log("The deployment production serves, and deployments made with --prod, are never removed this way.");
+  }
 }
 
 async function protect(mode: string | undefined, projectArg: string | undefined): Promise<void> {

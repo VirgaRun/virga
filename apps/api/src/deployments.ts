@@ -35,6 +35,8 @@ type Deployment = typeof deployments.$inferSelect;
 
 /** Manifest of a deployment that is still uploading. R2 is strongly consistent; KV is not. */
 
+const MAX_RETENTION_DAYS = 3650;
+
 function deployDomain(c: Context<AppEnv>): string {
   const domain = c.env.DEPLOY_DOMAIN?.trim().toLowerCase();
   if (!domain) {
@@ -299,6 +301,8 @@ projectRoutes.get("/:name", async (c) => {
       productionUrl: project.productionDeploymentId && domain ? urlFor(c, `${project.name}.${domain}`) : null,
       /** Password protection: "off", "previews" or "all". */
       protection: project.protectionMode ?? "off",
+      /** Previews older than this many days are removed. Null keeps them. */
+      previewRetentionDays: project.previewRetentionDays,
     },
     deployments: rows.map((d) => present(c, d, project)),
     domains: (
@@ -528,6 +532,22 @@ deploymentRoutes.post("/:id/promote", async (c) => {
   return c.json({
     deployment: present(c, deployment, { name: project.name, productionDeploymentId: deployment.id }),
   });
+});
+
+// How long the project keeps its preview deployments. The hourly clean-up
+// does the removing (see collectGarbage).
+projectRoutes.put("/:name/retention", async (c) => {
+  const project = await findProject(c);
+  const body = (await c.req.json().catch(() => null)) as { previewDays?: unknown } | null;
+  const days = body?.previewDays;
+  if (days !== null && (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > MAX_RETENTION_DAYS)) {
+    throw new HttpError(
+      400,
+      `previewDays must be a whole number from 1 to ${MAX_RETENTION_DAYS}, or null to keep previews.`,
+    );
+  }
+  await c.get("db").update(projects).set({ previewRetentionDays: days }).where(eq(projects.id, project.id));
+  return c.json({ retention: { previewDays: days } });
 });
 
 addEnvRoutes(projectRoutes, findProject);

@@ -202,11 +202,17 @@ export async function storeBlob(
   return Boolean(row);
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A bound on one run's work; the rest waits for the next hour. */
+const MAX_RETIRED_PER_RUN = 50;
+
 export interface GarbageReport {
   /** Older deployments whose files were counted for the first time. */
   counted: number;
   /** Deployments that never finished and were removed. */
   expired: number;
+  /** Preview deployments removed because their project keeps them only so long. */
+  retired: number;
   /** Files deleted from storage. */
   collected: number;
 }
@@ -218,7 +224,7 @@ export interface GarbageReport {
 export async function collectGarbage(env: ApiEnv): Promise<GarbageReport> {
   const db = createDb(env.DB);
   const now = Date.now();
-  const report: GarbageReport = { counted: 0, expired: 0, collected: 0 };
+  const report: GarbageReport = { counted: 0, expired: 0, retired: 0, collected: 0 };
 
   // 1. Deployments from before counting existed. Until all of a team's are
   //    counted, none of that team's files are collected (see step 3).
@@ -254,6 +260,28 @@ export async function collectGarbage(env: ApiEnv): Promise<GarbageReport> {
     report.expired++;
   }
   if (stale.length > 0) await env.BUCKET.delete(stale.map((d) => pendingManifestKey(d.id)));
+
+  // 2b. Previews older than their project keeps them. Never the deployment
+  //     production serves, and never one that was deployed as production.
+  const old = await env.DB.prepare(
+    `SELECT d.id, d.team_id AS teamId, d.hostname, d.blobs_counted AS blobsCounted
+       FROM deployments d JOIN projects p ON p.id = d.project_id
+      WHERE p.preview_retention_days IS NOT NULL
+        AND d.status = 'ready' AND d.target = 'preview'
+        AND (p.production_deployment_id IS NULL OR p.production_deployment_id != d.id)
+        AND d.created_at < ? - p.preview_retention_days * ${DAY_MS}
+      ORDER BY d.created_at
+      LIMIT ${MAX_RETIRED_PER_RUN}`,
+  )
+    .bind(now)
+    .all<{ id: string; teamId: string; hostname: string; blobsCounted: number }>();
+  for (const deployment of old.results) {
+    // Stop serving, then the row (which needs the file list), then the file list.
+    await env.ROUTES.delete(hostKey(deployment.hostname));
+    await deleteDeploymentRow(env, { ...deployment, blobsCounted: deployment.blobsCounted === 1 });
+    await env.ROUTES.delete(manifestKey(deployment.id));
+    report.retired++;
+  }
 
   // 3. Files nothing has used for a day: out of the database, tombstone in,
   //    as one transaction. From here on they count as not uploaded.

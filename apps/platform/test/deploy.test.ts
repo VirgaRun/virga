@@ -1610,6 +1610,56 @@ describe("cleaning up stored files", () => {
     expect((await api(`/v1/deployments/${deployment.id}`)).status).toBe(404);
   });
 
+  it("removes previews older than the project keeps them, and nothing else", async () => {
+    const DAY = 24 * HOUR;
+    const retention = (project: string, previewDays: unknown, token?: string) =>
+      api(`/v1/projects/${project}/retention`, { ...json({ previewDays }), method: "PUT", token });
+    const alive = async (d: { id: string }) => (await api(`/v1/deployments/${d.id}`)).status === 200;
+
+    const { deployment: oldPreview } = await deploySite("gc-keep", "preview", { "/index.html": "gc keep old preview" });
+    const { deployment: promoted } = await deploySite("gc-keep", "preview", {
+      "/index.html": "gc keep promoted preview",
+    });
+    const { deployment: oldProduction } = await deploySite("gc-keep", "production", {
+      "/index.html": "gc keep old production",
+    });
+    expect((await api(`/v1/deployments/${promoted.id}/promote`, { method: "POST" })).status).toBe(200);
+    const { deployment: forever } = await deploySite("gc-keep-forever", "preview", {
+      "/index.html": "gc keep forever",
+    });
+
+    for (const bad of [0, -1, 1.5, 3651, "7", undefined]) {
+      expect((await retention("gc-keep", bad)).status, String(bad)).toBe(400);
+    }
+    expect((await retention("gc-keep", 7)).status).toBe(200);
+    const detail = (await (await api("/v1/projects/gc-keep")).json()) as { project: { previewRetentionDays: number } };
+    expect(detail.project.previewRetentionDays).toBe(7);
+
+    advance(6 * DAY);
+    const { deployment: recent } = await deploySite("gc-keep", "preview", { "/index.html": "gc keep recent preview" });
+    expect((await sweep()).retired).toBe(0);
+
+    advance(2 * DAY);
+    expect((await sweep()).retired).toBe(1);
+    expect(await alive(oldPreview)).toBe(false);
+    expect((await call(`${oldPreview.url}/`, { token: "" })).status).toBe(404);
+    // Its files stop being counted, like any removed deployment's.
+    expect((await blob("gc keep old preview"))?.refs).toBe(0);
+    // Kept: what production serves, what was deployed as production, what is
+    // newer than the limit, and everything in a project with no limit.
+    expect(await alive(promoted)).toBe(true);
+    expect(await alive(oldProduction)).toBe(true);
+    expect(await alive(recent)).toBe(true);
+    expect(await alive(forever)).toBe(true);
+    expect((await sweep()).retired).toBe(0);
+
+    // Turning it off keeps what is left.
+    expect((await retention("gc-keep", null)).status).toBe(200);
+    advance(30 * DAY);
+    expect((await sweep()).retired).toBe(0);
+    expect(await alive(recent)).toBe(true);
+  });
+
   it("stops counting every deployment of a removed project", async () => {
     const shared = "<h1>gc project shared</h1>";
     await deploySite("gc-project", "production", { "/index.html": shared, "/x.html": "gc project x" });

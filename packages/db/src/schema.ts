@@ -86,6 +86,8 @@ export const projects = sqliteTable(
     protectionMode: text("protection_mode"),
     /** The stored password as JSON (salt, derived key, work factor). Never the password. */
     protection: text("protection"),
+    /** Remove preview deployments older than this many days. Null keeps them for good. */
+    previewRetentionDays: integer("preview_retention_days"),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [index("projects_team_idx").on(t.teamId)],
