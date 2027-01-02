@@ -204,6 +204,50 @@ export const openapi = {
         },
       },
     },
+    "/v1/projects/{name}/retention": {
+      put: {
+        tags: ["Projects"],
+        summary: "Set how long the project keeps preview deployments",
+        description:
+          "Ready preview deployments older than this are removed by the hourly clean-up, at most 50 a run. The deployment production serves, and deployments made as production, are never removed this way.",
+        parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["previewDays"],
+                properties: {
+                  previewDays: {
+                    type: ["integer", "null"],
+                    minimum: 1,
+                    maximum: 3650,
+                    description: "Null keeps previews for good.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": json({
+            type: "object",
+            required: ["retention"],
+            properties: {
+              retention: {
+                type: "object",
+                required: ["previewDays"],
+                properties: { previewDays: { type: ["integer", "null"] } },
+              },
+            },
+          }),
+          "400": error("previewDays is not valid."),
+          ...unauthorized,
+          "404": error("No such project in this team."),
+        },
+      },
+    },
     "/v1/projects/{name}/protection": {
       get: {
         tags: ["Projects"],
@@ -724,6 +768,7 @@ export const openapi = {
           git: { oneOf: [ref("GitMeta"), { type: "null" }] },
           productionDeploymentId: { type: ["string", "null"] },
           protection: { type: "string", enum: ["off", "previews", "all"] },
+          previewRetentionDays: { type: ["integer", "null"] },
         },
       },
       Protection: {

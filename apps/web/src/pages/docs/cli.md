@@ -163,6 +163,16 @@ Both ask for confirmation; pass `--yes` in scripts. The deployment that producti
 
 Files are shared between deployments, so removing one frees only the files no other deployment uses. The server deletes those about a day later.
 
+### Remove old previews automatically
+
+```sh
+virga retention 30     # remove preview deployments older than 30 days
+virga retention off    # keep them until you remove them (the default)
+virga retention        # show the setting
+```
+
+The server checks once an hour. It never removes the deployment production serves, or a deployment made with `--prod`, so you can always roll back to an earlier production deployment. A removed preview cannot be brought back, and its address stops working. The same setting is in the project's settings in the dashboard.
+
 ## Custom domains
 
 Serve a project's production deployment on a domain of your own, including an apex such as `example.com`:

@@ -113,6 +113,7 @@ Website and cloud
 - Environment variables: stored encrypted per project and environment, managed with `virga env` and the dashboard, fetched into a build with `virga env pull`. Injecting them into builds and functions waits for those.
 - Done early from phase 4: custom domains (without ownership verification), and `vercel.json` redirects, rewrites and headers.
 - Stored files that no deployment uses are collected by an hourly run (decision record 0011).
+- Also done early: password protection for previews or whole sites (0015), preview retention (0016), rewrites proxied to another site (0013), and an MCP server for AI agents (0014).
 - The live install at `virga.run` serves the website, which deploys itself from this repository on every merge.
 - Domain: the website is `virga.run`. For Virga Cloud, customer deployments should live on a separate registrable domain from the dashboard (and that domain should be submitted to the Public Suffix List), so that customer sites cannot set or read cookies for the dashboard or for each other.
 - Contributions are accepted under the DCO; see decision record 0006 for what that means for the private cloud code.

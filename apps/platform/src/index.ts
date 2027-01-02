@@ -44,7 +44,8 @@ export default {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
       collectGarbage(env).then((report) => {
-        if (report.counted + report.expired + report.collected > 0) console.log("clean-up", JSON.stringify(report));
+        if (report.counted + report.expired + report.retired + report.collected > 0)
+          console.log("clean-up", JSON.stringify(report));
       }),
     );
   },

@@ -57,6 +57,13 @@
       "when": 1798859412370,
       "tag": "0007_deployment_protection",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798860115756,
+      "tag": "0008_preview_retention",
+      "breakpoints": true
     }
   ]
 }
