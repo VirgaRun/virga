@@ -5,7 +5,7 @@ title: Self-hosting
 description: Install Virga into your own Cloudflare account, or run it on your laptop.
 ---
 
-> Virga is an early preview. Deploying the Worker, its storage, a dashboard hostname, and serving a site have been run on a live Cloudflare account. The wildcard route in step 3 has not yet, so check it carefully and please report anything that differs.
+> Virga is an early preview. Deploying the Worker, its storage, a dashboard hostname, the GitHub App setup and signing in with GitHub have been run on a live Cloudflare account. The wildcard route in step 3 has not yet, so check it carefully and please report anything that differs.
 
 ## Try it on your laptop
 
@@ -56,7 +56,7 @@ Each of these is stored with `pnpm exec wrangler secret put <NAME>`:
 pnpm exec wrangler deploy --domain virga.example.com
 ```
 
-Cloudflare creates the DNS record and the certificate. The hostname stays attached on later deploys.
+Cloudflare creates the DNS record and the certificate. A later plain `wrangler deploy` keeps the hostname. A later deploy with `--domain` replaces the list: hostnames you leave out are detached and their DNS records removed, so name every hostname you want each time you use the flag.
 
 **Your sites.** Every deployment gets its own hostname under the deploy domain, so the whole domain has to reach Virga. In the Cloudflare dashboard, for the zone of your deploy domain:
 
@@ -69,7 +69,7 @@ Cloudflare's free Universal SSL certificate covers `*.example.com`. A deeper wil
 
 If you cannot use a wildcard yet, you can attach individual hostnames instead, for example `--domain my-site.example.com`. Production addresses then work one by one; per-deployment preview addresses do not.
 
-The Worker is also reachable at its `workers.dev` address. Set `"workers_dev": false` in `apps/platform/wrangler.jsonc` if you do not want that.
+Deploying with a custom domain turns the Worker's `workers.dev` address off. Set `"workers_dev": true` in `apps/platform/wrangler.jsonc` if you want to keep it.
 
 ### 4. Deploy something
 
