@@ -66,6 +66,8 @@ export const apiTokens = sqliteTable(
     scopeProjectId: text("scope_project_id").references(() => projects.id, { onDelete: "cascade" }),
     /** The repository a scoped token was issued to, as verified by GitHub. */
     scopeRepo: text("scope_repo"),
+    /** Set when a scoped token may create preview deployments only. */
+    scopePreviewOnly: integer("scope_preview_only", { mode: "boolean" }),
   },
   (t) => [index("api_tokens_team_idx").on(t.teamId)],
 );
@@ -94,6 +96,14 @@ export const projectRepositories = sqliteTable(
       .references(() => projects.id, { onDelete: "cascade" }),
     /** Lowercase `owner/name`. */
     repo: text("repo").notNull(),
+    /**
+     * GitHub's permanent id of the repository, recorded the first time one of
+     * its workflows deploys. A name can be re-registered by someone else; the
+     * id cannot, so later tokens must carry the same id.
+     */
+    repoId: text("repo_id"),
+    /** If set, only this branch may deploy to production; other branches get previews. */
+    productionBranch: text("production_branch"),
     teamId: text("team_id")
       .notNull()
       .references(() => teams.id, { onDelete: "cascade" }),

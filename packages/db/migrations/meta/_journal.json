@@ -29,6 +29,13 @@
       "when": 1798853181455,
       "tag": "0003_actions_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798855193877,
+      "tag": "0004_repository_rules",
+      "breakpoints": true
     }
   ]
 }

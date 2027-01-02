@@ -113,11 +113,11 @@ A rollback is a promotion of an earlier deployment. Nothing is rebuilt or re-upl
 ## Connect a GitHub repository
 
 ```sh
-virga git connect your-name/your-repo --project my-site
+virga git connect your-name/your-repo --project my-site --production-branch main
 virga git disconnect your-name/your-repo --project my-site
 ```
 
-Workflows in a connected repository can deploy to the project with no stored token. See [Deploy from GitHub](/docs/deploy-from-github/).
+Workflows in a connected repository can deploy to the project with no stored token. `--production-branch` is optional: with it, only that branch can deploy to production. See [Deploy from GitHub](/docs/deploy-from-github/).
 
 ## Remove deployments and projects
 

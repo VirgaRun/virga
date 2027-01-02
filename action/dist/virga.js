@@ -580,9 +580,11 @@ Usage
   virga rm <deployment> [--yes]               Remove a deployment (id or URL)
   virga project add <name>                    Create an empty project
   virga project rm <name> [--yes]             Remove a project and everything in it
-  virga git connect <owner/repo> [--project <name>]
+  virga git connect <owner/repo> [--project <name>] [--production-branch <branch>]
                                               Let that GitHub repository's workflows deploy
-                                              to the project without a stored token
+                                              to the project without a stored token; with
+                                              --production-branch, only that branch may
+                                              deploy to production
   virga git disconnect <owner/repo> [--project <name>]
   virga rollback [deployment]                 Go back to the previous production
                                               deployment, or to the one given
@@ -621,7 +623,8 @@ async function main() {
       token: { type: "string", short: "t" },
       yes: { type: "boolean", short: "y" },
       project: { type: "string" },
-      prod: { type: "boolean" }
+      prod: { type: "boolean" },
+      "production-branch": { type: "string" }
     }
   });
   const [command, ...rest] = positionals;
@@ -649,7 +652,7 @@ async function main() {
       if (rest[0] === "add") return addProject(rest[1]);
       throw new CliError("Use `virga project ls`, `virga project add <name>` or `virga project rm <name>`.");
     case "git":
-      return git(rest, values.project);
+      return git(rest, values.project, values["production-branch"]);
     case "deployments":
     case "ls":
     case "list":
@@ -759,7 +762,7 @@ async function addProject(name) {
   await new Client(await loadCredentials()).request("POST", "/v1/projects", { name });
   log(`Created project "${name}".`);
 }
-async function git(args, projectArg) {
+async function git(args, projectArg, productionBranch) {
   const [action, repo] = args;
   if (action !== "connect" && action !== "disconnect" || !repo) {
     throw new CliError("Use `virga git connect <owner/repo>` or `virga git disconnect <owner/repo>`.");
@@ -772,8 +775,10 @@ async function git(args, projectArg) {
     return log(`Workflows in ${repo} can no longer deploy to "${project}".`);
   }
   await client.request("POST", "/v1/projects", { name: project }).catch(() => void 0);
-  await client.request("POST", base, { repo });
+  await client.request("POST", base, { repo, ...productionBranch ? { productionBranch } : {} });
   log(`Workflows in ${repo} can now deploy to "${project}" without a token.`);
+  if (productionBranch)
+    log(`Only the "${productionBranch}" branch can deploy to production; other branches get previews.`);
   log("The job needs `permissions: id-token: write`. See https://virga.run/docs/deploy-from-github/");
 }
 async function domains(args, projectArg) {

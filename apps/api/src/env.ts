@@ -33,6 +33,8 @@ export interface Principal {
   scopeProjectId?: string;
   /** The repository such a token was issued to, as verified by GitHub. */
   scopeRepo?: string;
+  /** Such a token may be limited to preview deployments. */
+  scopePreviewOnly?: boolean;
 }
 
 export type AppEnv = {

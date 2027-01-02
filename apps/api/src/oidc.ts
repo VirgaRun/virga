@@ -56,6 +56,8 @@ function decodeSegment(segment: string): Uint8Array {
 
 export interface ActionsClaims {
   repository: string;
+  /** GitHub's permanent numeric id of the repository. */
+  repositoryId: string;
   sha: string;
   ref: string;
 }
@@ -102,8 +104,10 @@ export async function verifyActionsToken(token: string, audience: string): Promi
   if (typeof claims.exp !== "number" || claims.exp < now - CLOCK_SKEW_S) return refuse();
   if (typeof claims.nbf === "number" && claims.nbf > now + CLOCK_SKEW_S) return refuse();
   if (typeof claims.repository !== "string" || claims.repository.length === 0) return refuse();
+  if (typeof claims.repository_id !== "string" || !/^\d{1,20}$/.test(claims.repository_id)) return refuse();
   return {
     repository: claims.repository.toLowerCase(),
+    repositoryId: claims.repository_id,
     sha: typeof claims.sha === "string" ? claims.sha : "",
     ref: typeof claims.ref === "string" ? claims.ref : "",
   };
@@ -135,6 +139,22 @@ actionsAuthRoutes.post("/", async (c) => {
   });
   if (!link) throw notConnected;
 
+  // Pin the repository's permanent id on first use. If the name later belongs
+  // to a different repository (deleted and registered again, or transferred
+  // and replaced), its workflows are refused until someone reconnects it.
+  if (!link.repoId) {
+    await db
+      .update(projectRepositories)
+      .set({ repoId: claims.repositoryId })
+      .where(and(eq(projectRepositories.projectId, project.id), eq(projectRepositories.repo, claims.repository)));
+  } else if (link.repoId !== claims.repositoryId) {
+    throw new HttpError(
+      403,
+      `${claims.repository} is not the repository that was connected to "${project.name}" under that name. Disconnect and connect it again if this is intended.`,
+    );
+  }
+  const previewOnly = Boolean(link.productionBranch) && claims.ref !== `refs/heads/${link.productionBranch}`;
+
   const now = Date.now();
   // Tidy up this team's expired short-lived tokens while we are here.
   await db
@@ -153,6 +173,7 @@ actionsAuthRoutes.post("/", async (c) => {
     expiresAt,
     scopeProjectId: project.id,
     scopeRepo: claims.repository,
+    scopePreviewOnly: previewOnly,
   });
-  return c.json({ token, expiresAt, project: project.name, repository: claims.repository }, 201);
+  return c.json({ token, expiresAt, project: project.name, repository: claims.repository, previewOnly }, 201);
 });

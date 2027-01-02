@@ -342,7 +342,7 @@ type ProjectDetail = {
   project: Project & { productionDeploymentId: string | null };
   deployments: Deployment[];
   domains: { hostname: string; createdAt: number }[];
-  repositories: { repo: string; createdAt: number }[];
+  repositories: { repo: string; productionBranch: string | null; createdAt: number }[];
 };
 
 function useProject(): [Load<ProjectDetail>, () => void, string] {
@@ -473,6 +473,7 @@ function ProjectSettings() {
   const navigate = useNavigate();
   const [hostname, setHostname] = useState("");
   const [repo, setRepo] = useState("");
+  const [branch, setBranch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const base = `/projects/${encodeURIComponent(name)}`;
 
@@ -505,9 +506,10 @@ function ProjectSettings() {
   function connectRepo(e: FormEvent) {
     e.preventDefault();
     run(
-      () => api(`${base}/repositories`, { method: "POST", body: { repo } }),
+      () => api(`${base}/repositories`, { method: "POST", body: { repo, productionBranch: branch.trim() || null } }),
       () => {
         setRepo("");
+        setBranch("");
         reload();
       },
     );
@@ -597,6 +599,13 @@ function ProjectSettings() {
             maxLength={140}
             required
           />
+          <input
+            aria-label="Production branch (optional)"
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            placeholder="Production branch (optional)"
+            maxLength={255}
+          />
           <button className="button primary" type="submit">
             Connect
           </button>
@@ -613,7 +622,12 @@ function ProjectSettings() {
                       <a href={`https://github.com/${r.repo}`} target="_blank" rel="noreferrer" className="strong">
                         {r.repo}
                       </a>
-                      <span className="muted small">Connected {ago(r.createdAt)}</span>
+                      <span className="muted small">
+                        {r.productionBranch
+                          ? `Production from ${r.productionBranch} only · previews from other branches`
+                          : "Any branch can deploy to production"}
+                        {" · "}Connected {ago(r.createdAt)}
+                      </span>
                     </div>
                     <div className="row-meta" />
                     <div className="row-actions">
